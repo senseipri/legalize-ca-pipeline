@@ -2,30 +2,52 @@
 
 > Every law a Markdown file. Every amendment a Git commit. Git becomes a legal research tool.
 
-Pipeline that converts legislation from official government XML sources into Git-tracked Markdown files with YAML frontmatter. Each amendment is committed with its actual promulgation date, creating a full version-controlled history of the law.
+## Why Git for Law?
 
-Inspired by [Bundesgit](https://github.com/bundestag/gesetze) (Germany), [legalize-kr](https://github.com/legalize-kr) (Korea), and the idea that law should be as accessible as code.
+Legislation changes constantly. But traditional legal databases make it hard to see *what* changed, *when*, and *why*. Law is text, and Git is the most powerful tool ever built for tracking how text changes over time.
+
+This pipeline converts legislation from official government sources into Markdown files with YAML frontmatter, and commits each law with its actual promulgation date. On top of this data, familiar Git commands become legal research tools:
+
+- **`git log`** — full amendment history of any law
+- **`git diff`** — exactly what changed between amendments
+- **`grep`** — search the entire body of law instantly
+- **`git blame`** — which amendment introduced a specific provision
+- Anyone can **fork**, **clone**, and **analyze** as open data
+
+## Case law too
+
+Legislation tells you what the law says. Case law tells you what it *means*. This pipeline also fetches court decisions and manages them the same way — Markdown files with YAML frontmatter, committed with the decision date. Search statutes and case law together with the same Git commands.
 
 ---
 
-## Supported Jurisdictions
+## Data Sources
+
+All legislation and case law data comes from official government sources. Texts are public domain or freely available under open government licenses.
+
+### Legislation
 
 | Status | Jurisdiction | Laws | Source | Fetcher |
 |---|---|---|---|---|
 | ✅ | 🇨🇦 Federal (EN) | ~8,800 | [justicecanada/laws-lois-xml](https://github.com/justicecanada/laws-lois-xml) | `federal.py` |
 | ✅ | 🇨🇦 Federal (FR) | ~6,400 | Same | `federal.py` |
 | ✅ | 🏔️ British Columbia | 884 | [BC Laws CiviX API](https://www.bclaws.gov.bc.ca/civix/) | `bc.py` |
-| 🆕 | 🇺🇸 US Federal (USC) | 54 titles | [uscode.house.gov](https://uscode.house.gov/download/download.shtml) | `us_federal.py` |
+| ✅ | 🇺🇸 US Code | 58 titles | [uscode.house.gov](https://uscode.house.gov/download/download.shtml) | `us_federal.py` |
 | 🔜 | 🇺🇸 US CFR | — | [govinfo.gov](https://www.govinfo.gov) | planned |
-| 🔜 | 🇨🇦 Ontario | — | [CanLII API](https://www.canlii.org) | planned |
-| 🔜 | 🇨🇦 Alberta | — | CanLII API | planned |
-| 🔜 | 🇨🇦 Quebec | — | CanLII API | planned |
+| 🔜 | 🇨🇦 Ontario, Alberta, Quebec | — | [CanLII API](https://www.canlii.org) | planned |
+
+### Case Law
+
+| Status | Jurisdiction | Cases | Source | Fetcher |
+|---|---|---|---|---|
+| 🔜 | 🇨🇦 All courts | — | [CanLII API](https://github.com/canlii/API_documentation) | planned |
+| 🔜 | 🇺🇸 All courts | 9M+ | [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | planned |
 
 ## Data Repositories
 
 | Repository | Contents |
 |---|---|
-| [legalize-ca](https://github.com/mattheogim/legalize-ca) | All Canadian legislation (federal EN/FR + provinces) |
+| [legalize-ca](https://github.com/mattheogim/legalize-ca) | Canadian legislation (federal EN/FR + BC) |
+| [legalize-us](https://github.com/mattheogim/legalize-us) | US Code (54 titles + appendices) |
 
 ---
 
@@ -50,64 +72,26 @@ python -m legalize_ca.cli federal \
   --output-dir ./legalize-ca
 ```
 
-Output structure:
-
-```
-legalize-ca/
-├── federal/
-│   ├── eng/
-│   │   ├── rsc-1985-c-c-46.md         # Criminal Code
-│   │   ├── sc-2001-c-27.md            # Immigration and Refugee Protection Act
-│   │   ├── sor-2022-123.md            # A federal regulation
-│   │   └── ...
-│   └── fra/
-│       ├── lrc-1985-ch-c-46.md        # Code criminel
-│       ├── lc-2001-ch-27.md           # Loi sur l'immigration...
-│       └── ...
-```
-
 ### Canada — British Columbia
 
 ```bash
 python -m legalize_ca.cli bc --output-dir ./legalize-ca
 ```
 
-```
-legalize-ca/
-└── bc/
-    ├── sbc-96001.md
-    ├── sbc-96002.md
-    └── ...
-```
-
 ### US — Federal (US Code)
 
 ```bash
-# Option 1: Download from uscode.house.gov (slow, respectful throttle)
-python -m legalize_ca.cli us-federal --output-dir ./legalize-us
-
-# Option 2: From local XML (download zip first)
 # Download bulk XML from https://uscode.house.gov/download/download.shtml
 python -m legalize_ca.cli us-federal \
   --local-xml ./usc-xml/ \
   --output-dir ./legalize-us
 ```
 
-```
-legalize-us/
-└── us-federal/
-    ├── usc-title-1.md      # General Provisions
-    ├── usc-title-5.md      # Government Organization
-    ├── usc-title-18.md     # Crimes and Criminal Procedure
-    ├── usc-title-26.md     # Internal Revenue Code
-    └── ...                  # 54 titles total
-```
-
 ---
 
-## File Format
+## Legislation File Format
 
-Every law is a Markdown file with YAML frontmatter:
+Each law is a Markdown file with YAML frontmatter:
 
 ```markdown
 ---
@@ -117,6 +101,7 @@ jurisdiction: federal
 lang: eng
 law_type: act
 status: in_force
+country: ca
 last_amended: 2025-01-15
 source: https://laws-lois.justice.gc.ca/eng/acts/C-46/
 ---
@@ -128,10 +113,6 @@ source: https://laws-lois.justice.gc.ca/eng/acts/C-46/
 ### 1 — Short Title
 
 This Act may be cited as the Criminal Code.
-
-### 2 — Interpretation
-
-In this Act, ...
 ```
 
 ### Frontmatter fields
@@ -141,46 +122,136 @@ In this Act, ...
 | `title` | Official title of the law | `Criminal Code` |
 | `identifier` | Canonical citation | `RSC-1985-c-C-46` |
 | `jurisdiction` | Jurisdiction slug | `federal`, `bc`, `us-federal` |
-| `lang` | Language code (bilingual jurisdictions) | `eng`, `fra` |
+| `lang` | Language code | `eng`, `fra` |
 | `law_type` | `act` or `regulation` | `act` |
 | `status` | `in_force` or `not_in_force` | `in_force` |
-| `last_amended` | Date of last known amendment | `2025-01-15` |
+| `country` | Country code | `ca`, `us` |
 | `source` | Official source URL | `https://laws-lois.justice.gc.ca/...` |
+
+## Case Law File Format (planned)
+
+```markdown
+---
+case_name: R. v. Jordan
+citation: 2016 SCC 27
+court: Supreme Court of Canada
+court_level: supreme
+case_type: criminal
+decision_date: 2016-07-08
+docket: 36068
+source: https://www.canlii.org/en/ca/scc/doc/2016/2016scc27/2016scc27.html
+---
+
+# R. v. Jordan
+
+## Headnote
+
+The right to be tried within a reasonable time...
+
+## Judgment
+
+...
+```
+
+## Directory Structure
+
+### Legislation
+
+```
+legalize-ca/
+├── federal/
+│   ├── eng/
+│   │   ├── rsc-1985-c-c-46.md         # Criminal Code
+│   │   ├── sor-2022-123.md            # A federal regulation
+│   │   └── ...
+│   └── fra/
+│       ├── lrc-1985-ch-c-46.md        # Code criminel
+│       └── ...
+├── bc/
+│   ├── sbc-96001.md
+│   └── ...
+
+legalize-us/
+└── us-federal/
+    ├── usc-title-1.md                  # General Provisions
+    ├── usc-title-18.md                 # Crimes and Criminal Procedure
+    └── ...                              # 58 files total
+```
+
+### Case Law (planned)
+
+```
+precedent-ca/
+├── supreme-court/
+│   ├── 2016scc27.md                    # R. v. Jordan
+│   └── ...
+├── federal-court-appeal/
+│   └── ...
+├── on-court-appeal/                    # Ontario Court of Appeal
+│   └── ...
+
+precedent-us/
+├── supreme-court/
+│   ├── 410-us-113.md                   # Roe v. Wade
+│   └── ...
+├── 1st-circuit/
+│   └── ...
+```
 
 ---
 
-## Git as a Legal Research Tool
+## Using Git as a Legal Research Tool
 
-The real power is that Git's built-in tools become legal research tools:
+### Search legislation
 
 ```bash
-# Clone the data repo
 git clone https://github.com/mattheogim/legalize-ca
 cd legalize-ca
 
+# Search all federal laws for a keyword
+grep -r "reasonable doubt" federal/eng/
+
+# Same search in French
+grep -r "doute raisonnable" federal/fra/
+
+# Search BC laws
+grep -r "strata" bc/
+```
+
+### Track amendments
+
+```bash
 # Full amendment history of the Criminal Code
 git log -- federal/eng/rsc-1985-c-c-46.md
 
 # What exactly changed in the last amendment
 git diff HEAD~1 -- federal/eng/rsc-1985-c-c-46.md
 
-# Search all federal laws for a keyword
-grep -r "reasonable doubt" federal/eng/
-
-# Search in French
-grep -r "doute raisonnable" federal/fra/
-
 # All laws amended in 2024
 git log --since="2024-01-01" --until="2024-12-31" --oneline
 
-# State of the law at a specific historical date
+# State of a law at a specific date
 git log --before="2020-01-01" -1 -- federal/eng/rsc-1985-c-c-46.md
+```
 
-# Compare two versions of a law
-git diff abc1234..def5678 -- federal/eng/rsc-1985-c-c-46.md
+### Search case law (planned)
 
-# Who touched this law? (trace amendment provenance)
-git log --format="%H %ai %s" -- federal/eng/rsc-1985-c-c-46.md
+```bash
+# Search Canadian Supreme Court decisions for a legal concept
+grep -rl "reasonable expectation of privacy" precedent-ca/supreme-court/
+
+# Find all cases citing a specific statute
+grep -rl "Criminal Code" precedent-ca/
+
+# Track when a case was added
+git log -- precedent-ca/supreme-court/2016scc27.md
+```
+
+### Legislation + case law together
+
+```bash
+# Find the statute AND the cases that interpret it
+grep -rl "s. 11(b)" federal/eng/ precedent-ca/
 ```
 
 ---
@@ -188,41 +259,36 @@ git log --format="%H %ai %s" -- federal/eng/rsc-1985-c-c-46.md
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                        Sources                          │
-│                                                         │
-│  Justice Canada XML    BC CiviX API    US Code USLM    │
-│  (GitHub bulk)         (REST)          (uscode.house)   │
-└──────────┬──────────────┬──────────────┬────────────────┘
-           │              │              │
-           ▼              ▼              ▼
-┌─────────────────────────────────────────────────────────┐
-│                    Fetchers                              │
-│                                                         │
-│  federal.py           bc.py          us_federal.py      │
-│  - parse XML          - REST API     - parse USLM XML   │
-│  - eng + fra          - sub-docs     - zip download      │
-│  - acts + regs        - CiviX NS     - 54 titles         │
-└──────────┬──────────────┬──────────────┬────────────────┘
-           │              │              │
-           ▼              ▼              ▼
-┌─────────────────────────────────────────────────────────┐
-│                    LawDocument                           │
-│                                                         │
-│  metadata: LawMetadata (title, identifier, jurisdiction,│
-│            lang, law_type, status, source_url, ...)     │
-│  body_markdown: str                                     │
-│  raw_xml: str                                           │
-└─────────────────────────┬───────────────────────────────┘
-                          │
-                          ▼
-┌─────────────────────────────────────────────────────────┐
-│                    Writer / Git                          │
-│                                                         │
-│  1. Write {jurisdiction}/{lang}/{slug}.md               │
-│  2. git add + git commit                                │
-│  3. Commit date = promulgation date                     │
-└─────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│                          Sources                                 │
+│                                                                  │
+│  Justice Canada    BC CiviX    US Code     CanLII    CourtListener│
+│  (XML)             (REST)     (USLM XML)  (REST)    (Bulk CSV)   │
+└────┬──────────────┬──────────┬───────────┬──────────┬────────────┘
+     │              │          │           │          │
+     ▼              ▼          ▼           ▼          ▼
+┌──────────────────────────────────────────────────────────────────┐
+│                        Fetchers                                  │
+│                                                                  │
+│  federal.py     bc.py    us_federal.py  canlii.py  courtlistener│
+│  (legislation)  (legis)  (legislation)  (cases)    (cases)      │
+└────────────────────────────┬─────────────────────────────────────┘
+                             │
+                             ▼
+┌──────────────────────────────────────────────────────────────────┐
+│              LawDocument / CaseDocument                           │
+│                                                                  │
+│  YAML frontmatter + Markdown body + raw source                   │
+└────────────────────────────┬─────────────────────────────────────┘
+                             │
+                             ▼
+┌──────────────────────────────────────────────────────────────────┐
+│                      Writer / Git                                │
+│                                                                  │
+│  1. Write Markdown file to output directory                      │
+│  2. git add + git commit                                         │
+│  3. Commit date = promulgation date (laws) or decision date      │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
 ### Project structure
@@ -232,14 +298,16 @@ legalize-ca-pipeline/
 ├── legalize_ca/
 │   ├── __init__.py
 │   ├── cli.py                    # CLI entry point
-│   ├── models.py                 # LawDocument, LawMetadata, enums
+│   ├── models.py                 # LawDocument, CaseDocument, enums
 │   ├── utils.py                  # ThrottledClient, helpers
 │   ├── writer.py                 # Markdown writer + Git committer
 │   └── fetchers/
 │       ├── __init__.py
-│       ├── federal.py            # 🇨🇦 Federal (Justice Canada XML)
-│       ├── bc.py                 # 🏔️ British Columbia (CiviX API)
-│       └── us_federal.py         # 🇺🇸 US Code (USLM XML)
+│       ├── federal.py            # 🇨🇦 Federal legislation
+│       ├── bc.py                 # 🏔️ British Columbia legislation
+│       ├── us_federal.py         # 🇺🇸 US Code
+│       ├── canlii.py             # 🇨🇦 Canadian case law (planned)
+│       └── courtlistener.py      # 🇺🇸 US case law (planned)
 ├── .github/
 │   └── workflows/
 │       └── update.yml            # Daily automation
@@ -250,81 +318,9 @@ legalize-ca-pipeline/
 
 ---
 
-## Contributing a New Jurisdiction
-
-Want to add your province, state, or country? The pipeline is designed to be extended.
-
-### 1. Create a fetcher
-
-Add a new file to `legalize_ca/fetchers/`. Your fetcher should:
-
-```python
-from ..models import LawDocument, LawMetadata, Jurisdiction, LawType, LawStatus
-
-class MyJurisdictionFetcher:
-    def fetch_all(self) -> Iterator[LawDocument]:
-        """Yield LawDocument for each law in this jurisdiction."""
-        for law_xml in self._get_laws():
-            yield LawDocument(
-                metadata=LawMetadata(
-                    title="...",
-                    identifier="...",
-                    jurisdiction=Jurisdiction.MY_JURISDICTION,
-                    law_type=LawType.ACT,
-                    status=LawStatus.IN_FORCE,
-                    source_url="...",
-                ),
-                body_markdown="...",
-                raw_xml="...",
-            )
-```
-
-### 2. Add the jurisdiction enum
-
-In `models.py`, add your jurisdiction:
-
-```python
-class Jurisdiction(str, Enum):
-    FEDERAL = "federal"
-    BC = "bc"
-    US_FEDERAL = "us-federal"
-    MY_JURISDICTION = "my-jurisdiction"  # ← add here
-```
-
-### 3. Register the CLI command
-
-In `cli.py`, add a subcommand for your jurisdiction.
-
-### 4. Open a PR
-
-Include in your PR description:
-- Data source URL and license
-- Number of laws expected
-- Any known limitations
-
-### Data source checklist
-
-Before starting a new jurisdiction, verify:
-
-- [ ] Official XML or structured data source exists
-- [ ] Data is publicly available (open government license or equivalent)
-- [ ] No authentication required, or API key is freely available
-- [ ] Volume is manageable (estimate file count)
-
----
-
 ## Commit Convention
 
-Git commits for law files follow this pattern:
-
-```
-{action}: {law_title} ({identifier})
-
-Source: {source_url}
-Date: {promulgation_date}
-```
-
-Example:
+### Legislation commits
 
 ```
 add: Criminal Code (RSC-1985-c-C-46)
@@ -333,13 +329,52 @@ Source: https://laws-lois.justice.gc.ca/eng/acts/C-46/
 Date: 1985-07-01
 ```
 
-Pipeline infrastructure commits use conventional prefixes:
+### Case law commits
+
+```
+case: R. v. Jordan (2016 SCC 27)
+
+Source: https://www.canlii.org/en/ca/scc/doc/2016/2016scc27/2016scc27.html
+Decision: 2016-07-08
+Court: Supreme Court of Canada
+```
+
+### Infrastructure commits
 
 ```
 feat: add US Code (USLM) fetcher
 fix: handle CiviX sub-document discovery for complex BC laws
-docs: update README with US jurisdiction
+docs: update README with case law support
 ```
+
+---
+
+## Contributing a New Jurisdiction
+
+Want to add your province, state, or country? The pipeline is designed to be extended.
+
+### 1. Create a fetcher
+
+Add a new file to `legalize_ca/fetchers/`. Your fetcher should yield `LawDocument` (for legislation) or `CaseDocument` (for case law) objects.
+
+### 2. Add the jurisdiction enum
+
+In `models.py`, add your jurisdiction to the `Jurisdiction` enum.
+
+### 3. Register the CLI command
+
+In `cli.py`, add a subcommand for your jurisdiction.
+
+### 4. Open a PR
+
+Include: data source URL, license, expected volume, and any known limitations.
+
+### Data source checklist
+
+- [ ] Official or authoritative data source
+- [ ] Freely available (open government license or equivalent)
+- [ ] Structured format (XML, JSON, or scrapeable HTML)
+- [ ] Volume is manageable (estimate file count)
 
 ---
 
@@ -347,23 +382,32 @@ docs: update README with US jurisdiction
 
 | Issue | Jurisdiction | Description |
 |---|---|---|
-| Complex container laws | BC | Some acts (e.g. Workers Compensation Act) have deeply nested CiviX directory structures — `_01` sub-document pattern fails, needs recursive discovery |
-| Empty titles | US | Some USC title numbers are reserved or repealed — fetcher skips these gracefully |
-| Historical commits | All | Only the current consolidated version is committed; per-amendment commits require amendment-level data from sources |
+| Complex container laws | BC | Some acts have deeply nested CiviX directory structures |
+| Historical commits | All | Only current consolidated version; per-amendment commits need amendment-level data |
+| Unix epoch limit | All | Git doesn't support dates before 1970-01-01; older laws use 1970-01-01 as commit date |
 
 ---
 
 ## Roadmap
 
-- [x] Canada Federal (EN + FR)
-- [x] British Columbia
-- [x] US Code (54 titles)
+- [x] Canada Federal (EN + FR) — 15,200 laws
+- [x] British Columbia — 884 laws
+- [x] US Code — 58 titles
+- [ ] Canadian case law via CanLII API
+- [ ] US case law via CourtListener bulk data
 - [ ] US Code of Federal Regulations (CFR)
-- [ ] Ontario, Alberta, Quebec (CanLII)
-- [ ] US state laws (starting with California, New York)
+- [ ] Ontario, Alberta, Quebec legislation
+- [ ] US state laws
 - [ ] GitHub Actions daily updates
-- [ ] Contributing guide + issue templates
 - [ ] Open-source community for jurisdiction plugins
+
+---
+
+## Inspired By
+
+- [legalize-kr](https://github.com/legalize-kr) — Korean legislation + case law as Git
+- [Bundesgit](https://github.com/bundestag/gesetze) — German federal law as Git
+- [legalize-dev](https://github.com/legalize-dev) — Spanish legislation as Git
 
 ---
 
@@ -372,4 +416,6 @@ docs: update README with US jurisdiction
 Pipeline code: MIT License
 Canadian law text: Crown Copyright — [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada)
 BC law text: Crown Copyright (BC) — [Queen's Printer Licence – BC](https://www.bclaws.gov.bc.ca/standards/qplicence.html)
-US law text: Public domain (17 U.S.C. § 105)
+US law text: Public domain ([17 U.S.C. § 105](https://www.law.cornell.edu/uscode/text/17/105))
+US case law: Public domain
+Canadian case law: Freely available via [CanLII](https://www.canlii.org)
