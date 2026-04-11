@@ -1,7 +1,7 @@
 """US case law fetcher: Fetch court opinions from CourtListener (Free Law Project).
 
 Data sources:
- - Search API: https://www.courtlistener.com/api/rest/v3/search/
+ - Search API v4: https://www.courtlistener.com/api/rest/v4/search/
  - Bulk data: https://www.courtlistener.com/help/api/bulk-data/
  - Free Law Project: https://free.law/
 
@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 
 # CourtListener
 CL_BASE = "https://www.courtlistener.com"
-CL_SEARCH = f"{CL_BASE}/api/rest/v3/search/"
+CL_SEARCH = f"{CL_BASE}/api/rest/v4/search/"
+CL_OPINIONS = f"{CL_BASE}/api/rest/v4/opinions/"
 
 # Court hierarchy mapping for directory structure
 COURT_LEVELS = {
@@ -201,6 +202,7 @@ class CourtListenerFetcher:
         self,
         court_id: str,
         limit: int = 0,
+        full_text: bool = True,
     ) -> Iterator[CaseDocument]:
         """Fetch opinions from a specific court via the search API.
 
@@ -215,16 +217,16 @@ class CourtListenerFetcher:
             court_id, (court_id, court_id)
         )
 
-        page = 1
         count = 0
-        page_size = 20  # CourtListener search API default
+        page_size = 20
 
-        while True:
-            url = (
-                f"{CL_SEARCH}?q=*&court={court_id}&type=o"
-                f"&order_by=dateFiled+desc&page_size={page_size}&page={page}"
-            )
-            logger.info(f"Fetching {court_id} page {page}: {url}")
+        url = (
+            f"{CL_SEARCH}?q=*&court={court_id}&type=o"
+            f"&order_by=dateFiled+desc&page_size={page_size}"
+        )
+
+        while url:
+            logger.info(f"Fetching {court_id} ({count} so far)")
 
             try:
                 import time
@@ -242,7 +244,7 @@ class CourtListenerFetcher:
 
             for result in results:
                 try:
-                    doc = self._search_result_to_case(result, court_id, court_name)
+                    doc = self._search_result_to_case(result, court_id, court_name, full_text=full_text)
                     if doc:
                         yield doc
                         count += 1
@@ -252,11 +254,7 @@ class CourtListenerFetcher:
                 except Exception as e:
                     logger.error(f"Failed to parse result: {e}")
 
-            # Check if there are more pages
-            total = data.get("count", 0)
-            if page * page_size >= total:
-                break
-            page += 1
+            url = data.get("next")  # v4 cursor pagination
 
         logger.info(f"Fetched {count} opinions from {court_id}")
 
@@ -265,6 +263,7 @@ class CourtListenerFetcher:
         result: dict,
         court_id: str,
         court_name: str,
+        full_text: bool = True,
     ) -> Optional[CaseDocument]:
         """Convert a search API result to a CaseDocument."""
         case_name = result.get("caseName", "") or result.get("case_name", "")
@@ -281,16 +280,22 @@ class CourtListenerFetcher:
         decision_date = _parse_date(result.get("dateFiled", ""))
         docket = result.get("docketNumber", "")
 
-        # Body text — search API returns snippet, not full opinion
-        # For full text, we'd need to fetch the opinion detail
-        snippet = result.get("snippet", "")
+        # V4 embeds snippets inside the opinions array, not top-level
+        opinions_list = result.get("opinions", [])
+        snippet = ""
+        if opinions_list:
+            snippet = opinions_list[0].get("snippet", "")
+        if not snippet:
+            snippet = result.get("snippet", "")
         body = _html_to_markdown(snippet) if snippet else ""
 
-        # Try to get full opinion text
+        # Get cluster_id for full text fetch
+        cluster_id = result.get("cluster_id", "")
         abs_url = result.get("absolute_url", "")
-        opinion_id = result.get("id", "")
-        if opinion_id:
-            body = self._fetch_full_opinion(opinion_id) or body
+        if full_text and cluster_id:
+            full_body = self._fetch_full_opinion(cluster_id)
+            if full_body:
+                body = full_body
 
         source = f"{CL_BASE}{abs_url}" if abs_url else ""
 
@@ -314,8 +319,7 @@ class CourtListenerFetcher:
             import time
             time.sleep(self.throttle)
 
-            # Try v3 opinions endpoint filtered by cluster
-            url = f"{CL_BASE}/api/rest/v3/opinions/?cluster={cluster_id}"
+            url = f"{CL_OPINIONS}?cluster={cluster_id}"
             resp = self.session.get(url, timeout=30)
 
             if resp.status_code != 200:
