@@ -125,6 +125,27 @@ def _bc_element_to_md(el: etree._Element, lines: list[str], depth: int) -> None:
             prefix = f"  **{num}** " if num else "  "
             lines.append(f"{prefix}{text}")
 
+    elif tag == "subparagraph":
+        num = _bc_find_text(el, "num") or ""
+        text = _bc_find_text(el, "text")
+        if text:
+            prefix = f"    **{num}** " if num else "    "
+            lines.append(f"{prefix}{text}")
+
+    elif tag == "clause":
+        num = _bc_find_text(el, "num") or ""
+        text = _bc_find_text(el, "text")
+        if text:
+            prefix = f"      **{num}** " if num else "      "
+            lines.append(f"{prefix}{text}")
+
+    elif tag == "subclause":
+        num = _bc_find_text(el, "num") or ""
+        text = _bc_find_text(el, "text")
+        if text:
+            prefix = f"        **{num}** " if num else "        "
+            lines.append(f"{prefix}{text}")
+
     elif tag in ("definition", "defterm"):
         term = _bc_find_text(el, "defterm") or _bc_find_text(el, "term")
         if term:
