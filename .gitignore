@@ -7,3 +7,5 @@ laws-lois-xml/
 legalize-ca-bc/
 legalize-ca-federal/
 legalize-ca/
+.DS_Store
+__pycache__/
