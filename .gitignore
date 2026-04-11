@@ -9,3 +9,8 @@ legalize-ca-federal/
 legalize-ca/
 .DS_Store
 __pycache__/
+__pycache__/
+*.pyc
+.DS_Store
+usc-xml/
+*.egg-info/
