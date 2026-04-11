@@ -186,5 +186,30 @@ def all(output_dir: str, limit: int) -> None:
     logger.info("=== All done! ===")
 
 
+
+
+@cli.command("us-federal")
+@click.option("--output-dir", required=True, type=click.Path(), help="Output directory for US law files")
+@click.option("--local-xml", type=click.Path(exists=True), help="Local directory with USLM XML files")
+@click.option("--titles", type=str, default=None, help="Comma-separated title numbers (e.g. 1,5,18)")
+def us_federal(output_dir: str, local_xml: str | None, titles: str | None):
+    """Fetch US Code (USLM XML) and write to Markdown."""
+    from .fetchers.us_federal import USFederalFetcher
+    from .writer import write_laws
+    from pathlib import Path
+
+    fetcher = USFederalFetcher()
+
+    title_list = None
+    if titles:
+        title_list = [int(t.strip()) for t in titles.split(",")]
+
+    if local_xml:
+        docs = fetcher.fetch_from_local_xml(Path(local_xml))
+    else:
+        docs = fetcher.fetch_all(titles=title_list)
+
+    write_laws(docs, Path(output_dir))
+
 if __name__ == "__main__":
     main()

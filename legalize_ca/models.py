@@ -15,6 +15,7 @@ class Jurisdiction(str, Enum):
     AB = "ab"
     ON = "on"
     QC = "qc"
+    US_FEDERAL = "us-federal"
 
 
 class LawType(str, Enum):

@@ -67,6 +67,14 @@ class ThrottledClient:
         """GET and return raw XML bytes."""
         return self.get(url).content
 
+
+    def get_bytes(self, url: str) -> bytes:
+        """GET request returning raw bytes (for zip downloads)."""
+        self._throttle()
+        resp = self.session.get(url, timeout=60)
+        resp.raise_for_status()
+        return resp.content
+
     def get_text(self, url: str) -> str:
         """GET and return text."""
         return self.get(url).text
