@@ -67,7 +67,7 @@ class LawMetadata:
             "jurisdiction": self.jurisdiction.value,
             "law_type": self.law_type.value,
             "status": self.status.value,
-            "country": "ca",
+            "country": "us" if self.jurisdiction == Jurisdiction.US_FEDERAL else "ca",
         }
         if self.title_fr:
             fm["title_fr"] = self.title_fr

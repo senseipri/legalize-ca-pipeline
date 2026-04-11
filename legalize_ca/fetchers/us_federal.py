@@ -47,6 +47,7 @@ USC_TITLES = list(range(1, 55))
 
 # USLM namespace
 USLM_NS = "http://schemas.gpo.gov/xml/uslm"
+USLM_NS_V1 = "http://xml.house.gov/schemas/uslm/1.0"
 DC_NS = "http://purl.org/dc/elements/1.1/"
 NS = {
     "uslm": USLM_NS,
@@ -85,12 +86,44 @@ def _extract_text(el: Optional[etree._Element]) -> str:
     return "".join(parts).strip()
 
 
+
+def _ns_of(el) -> str:
+    """Get the namespace URI of an element."""
+    if isinstance(el.tag, str) and el.tag.startswith("{"):
+        return el.tag.split("}")[0] + "}"
+    return ""
+
+
+def _find(el, tag):
+    """Find child element by local tag name, namespace-agnostic."""
+    ns = _ns_of(el)
+    result = el.find(f"{ns}{tag}")
+    if result is None:
+        result = el.find(tag)
+    return result
+
+
+def _findall(el, tag):
+    """Find all child elements by local tag name, namespace-agnostic."""
+    ns = _ns_of(el)
+    results = el.findall(f"{ns}{tag}")
+    if not results:
+        results = el.findall(tag)
+    return results
+
+
+def _findall_recursive(el, tag):
+    """Find all descendant elements by local tag name."""
+    ns = _ns_of(el)
+    results = el.findall(f".//{ns}{tag}")
+    if not results:
+        results = el.findall(f".//{tag}")
+    return results
+
+
 def _num_text(el: etree._Element) -> str:
     """Get the <num> value from an element, or empty string."""
-    num = el.find(f"{{{USLM_NS}}}num")
-    if num is None:
-        # Try without namespace (some files use bare tags)
-        num = el.find("num")
+    num = _find(el, "num")
     if num is not None:
         val = num.get("value", "") or _extract_text(num)
         return val.strip()
@@ -99,9 +132,7 @@ def _num_text(el: etree._Element) -> str:
 
 def _heading_text(el: etree._Element) -> str:
     """Get the <heading> text from an element."""
-    heading = el.find(f"{{{USLM_NS}}}heading")
-    if heading is None:
-        heading = el.find("heading")
+    heading = _find(el, "heading")
     if heading is not None:
         return _extract_text(heading)
     return ""
@@ -174,21 +205,14 @@ def _level_to_md(el: etree._Element, depth: int = 0) -> str:
         lines.append("")
 
     # Chapeau (introductory text before sub-elements)
-    for chapeau in el.findall(f"{{{USLM_NS}}}chapeau"):
+    for chapeau in _findall(el, "chapeau"):
         txt = _extract_text(chapeau)
         if txt:
             lines.append(txt)
             lines.append("")
-    # Also try bare tag
-    for chapeau in el.findall("chapeau"):
-        txt = _extract_text(chapeau)
-        if txt:
-            lines.append(txt)
-            lines.append("")
-
     # Direct <text> or <p> children
     for tag in ("text", "p"):
-        for text_el in el.findall(f"{{{USLM_NS}}}{tag}"):
+        for text_el in _findall(el, tag):
             txt = _extract_text(text_el)
             if txt:
                 if local in section_like and num and depth > 3:
@@ -196,18 +220,9 @@ def _level_to_md(el: etree._Element, depth: int = 0) -> str:
                 else:
                     lines.append(txt)
                 lines.append("")
-        for text_el in el.findall(tag):
-            txt = _extract_text(text_el)
-            if txt:
-                lines.append(txt)
-                lines.append("")
-
     # <content> wrapper — recurse into its children
-    for content in el.findall(f"{{{USLM_NS}}}content"):
+    for content in _findall(el, "content"):
         lines.append(_level_to_md(content, depth))
-    for content in el.findall("content"):
-        lines.append(_level_to_md(content, depth))
-
     # Child levels (recursive)
     all_level_tags = structural | section_like | {"level"}
     for child in el:
@@ -220,7 +235,7 @@ def _level_to_md(el: etree._Element, depth: int = 0) -> str:
                 lines.append(child_md)
 
     # Continuation (text after sub-elements)
-    for cont in el.findall(f"{{{USLM_NS}}}continuation"):
+    for cont in _findall(el, "continuation"):
         txt = _extract_text(cont)
         if txt:
             lines.append(txt)
@@ -232,12 +247,12 @@ def _level_to_md(el: etree._Element, depth: int = 0) -> str:
 def _notes_to_md(el: etree._Element) -> str:
     """Convert statutory notes sections to markdown."""
     lines = []
-    for note in el.findall(f".//{{{USLM_NS}}}note"):
+    for note in _findall_recursive(el, "note"):
         heading = _heading_text(note)
         if heading:
             lines.append(f"#### {heading}")
             lines.append("")
-        for text_el in note.findall(f".//{{{USLM_NS}}}text"):
+        for text_el in _findall_recursive(note, "text"):
             txt = _extract_text(text_el)
             if txt:
                 lines.append(txt)
@@ -249,13 +264,25 @@ def _notes_to_md(el: etree._Element) -> str:
 # Main parse function
 # ---------------------------------------------------------------------------
 
+def _detect_ns(root):
+    """Detect the USLM namespace from the root element."""
+    ns = root.nsmap.get(None, "")
+    if ns:
+        return ns
+    # Fallback
+    for candidate in [USLM_NS_V1, USLM_NS]:
+        if f"{{{candidate}}}" in root.tag:
+            return candidate
+    return USLM_NS
+
+
 def parse_uslm_xml(xml_bytes: bytes) -> LawDocument:
     """Parse a USLM XML file (single USC title) into a LawDocument.
 
-    Expects the root element to be <lawDoc> or <usc:lawDoc>.
+    Handles both USLM 1.0 (<uscDoc>) and 2.0+ (<lawDoc>) formats.
     """
     root = etree.fromstring(xml_bytes)
-    root_local = etree.QName(root).localname if isinstance(root.tag, str) else root.tag
+    ns = _detect_ns(root)
 
     # --- Metadata ---
     title_text = ""
@@ -263,46 +290,55 @@ def parse_uslm_xml(xml_bytes: bytes) -> LawDocument:
     title_num = ""
 
     # Try <meta> block
-    meta = root.find(f"{{{USLM_NS}}}meta")
+    meta = root.find(f"{{{ns}}}meta")
     if meta is None:
         meta = root.find("meta")
+
     if meta is not None:
         dc_title = meta.find(f"{{{DC_NS}}}title")
         if dc_title is not None and dc_title.text:
             title_text = dc_title.text.strip()
 
-    # Try <preface> for title info
-    preface = root.find(f"{{{USLM_NS}}}preface")
-    if preface is None:
-        preface = root.find("preface")
-    if preface is not None:
-        num_el = preface.find(f".//{{{USLM_NS}}}num")
-        if num_el is None:
-            num_el = preface.find(".//num")
-        if num_el is not None:
-            val = num_el.get("value", "") or _extract_text(num_el)
-            title_num = val.strip()
+        # docNumber is reliable in v1.0 files
+        doc_num = meta.find(f"{{{ns}}}docNumber")
+        if doc_num is None:
+            doc_num = meta.find("docNumber")
+        if doc_num is not None and doc_num.text:
+            title_num = doc_num.text.strip()
 
-        heading_el = preface.find(f".//{{{USLM_NS}}}heading")
-        if heading_el is None:
-            heading_el = preface.find(".//heading")
-        if heading_el is not None:
-            pref_heading = _extract_text(heading_el)
-            if pref_heading and not title_text:
-                title_text = pref_heading
+    # Try the root identifier attribute (e.g. identifier="/us/usc/t1")
+    root_id = root.get("identifier", "")
+    if root_id and not title_num:
+        m = re.search(r"/t(\d+)$", root_id)
+        if m:
+            title_num = m.group(1)
 
-    # Build identifier like "usc-title-1"
-    if title_num:
-        identifier = f"usc-title-{title_num}"
-    elif title_text:
-        # Fallback: extract number from title
+    # Try <main> > <title> > <num> and <heading> for the full title name
+    main = root.find(f"{{{ns}}}main")
+    if main is None:
+        main = root.find("main")
+    if main is not None:
+        title_el = main.find(f"{{{ns}}}title")
+        if title_el is None:
+            title_el = main.find("title")
+        if title_el is not None:
+            heading_el = title_el.find(f"{{{ns}}}heading")
+            if heading_el is None:
+                heading_el = title_el.find("heading")
+            if heading_el is not None:
+                h = _extract_text(heading_el)
+                if h:
+                    title_text = f"Title {title_num} — {h}" if title_num else h
+
+    # Fallback: extract number from dc:title
+    if not title_num and title_text:
         m = re.search(r"Title\s+(\d+)", title_text, re.IGNORECASE)
         if m:
             title_num = m.group(1)
-            identifier = f"usc-title-{title_num}"
-        else:
-            from slugify import slugify
-            identifier = slugify(title_text) or "unknown"
+
+    # Build identifier
+    if title_num:
+        identifier = f"usc-title-{title_num}"
     else:
         identifier = "unknown"
 
@@ -322,7 +358,7 @@ def parse_uslm_xml(xml_bytes: bytes) -> LawDocument:
     )
 
     # --- Body ---
-    main = root.find(f"{{{USLM_NS}}}main")
+    main = root.find(f"{{{ns}}}main")
     if main is None:
         main = root.find("main")
     body_md = ""
