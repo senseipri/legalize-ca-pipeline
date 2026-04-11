@@ -1,29 +1,27 @@
 """US case law fetcher: Fetch court opinions from CourtListener (Free Law Project).
 
 Data sources:
+ - Search API: https://www.courtlistener.com/api/rest/v3/search/
  - Bulk data: https://www.courtlistener.com/help/api/bulk-data/
- - REST API: https://www.courtlistener.com/api/rest/v4/
  - Free Law Project: https://free.law/
 
-CourtListener provides bulk CSV files via S3 containing opinions from 2,000+ courts
-and 9M+ decisions. All US court opinions are public domain.
+CourtListener requires a free API token (sign up at courtlistener.com).
+All US court opinions are public domain.
 
 Usage:
-  # From bulk data (CSV files downloaded from CourtListener):
-  fetcher = CourtListenerFetcher()
-  for doc in fetcher.fetch_from_bulk(Path("courtlistener-bulk/")):
-      print(doc.metadata.case_name)
-
-  # From REST API (slower, but always up-to-date):
-  fetcher = CourtListenerFetcher(api_token="optional-token")
+  # Fetch SCOTUS opinions:
+  fetcher = CourtListenerFetcher(api_token="your-token")
   for doc in fetcher.fetch_court("scotus", limit=100):
-      print(doc.metadata.case_name)
+      print(doc.case_name, doc.citation)
+
+  # Fetch from bulk CSV data:
+  for doc in fetcher.fetch_from_bulk(Path("courtlistener-bulk/")):
+      print(doc.case_name)
 """
 
 from __future__ import annotations
 
 import csv
-import io
 import json
 import logging
 import re
@@ -31,13 +29,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Iterator, Optional
 
-from ..utils import ThrottledClient
+import requests
 
 logger = logging.getLogger(__name__)
 
-# CourtListener API
+# CourtListener
 CL_BASE = "https://www.courtlistener.com"
-CL_API = f"{CL_BASE}/api/rest/v4"
+CL_SEARCH = f"{CL_BASE}/api/rest/v3/search/"
 
 # Court hierarchy mapping for directory structure
 COURT_LEVELS = {
@@ -75,7 +73,6 @@ class CaseDocument:
         source_url: str,
         case_type: str = "",
         judges: str = "",
-        raw_text: str = "",
     ):
         self.case_name = case_name
         self.citation = citation
@@ -87,7 +84,6 @@ class CaseDocument:
         self.source_url = source_url
         self.case_type = case_type
         self.judges = judges
-        self.raw_text = raw_text
 
     @property
     def slug(self) -> str:
@@ -95,7 +91,7 @@ class CaseDocument:
         text = self.citation or self.case_name
         slug = re.sub(r"[^\w\s-]", "", text.lower())
         slug = re.sub(r"[\s_]+", "-", slug).strip("-")
-        return slug[:120]  # Cap length
+        return slug[:120]
 
     @property
     def output_dir(self) -> str:
@@ -148,97 +144,69 @@ class CaseDocument:
 
 
 def _html_to_markdown(html: str) -> str:
-    """Simple HTML → Markdown conversion for opinion text.
-
-    CourtListener stores opinions as HTML. This does a basic conversion
-    suitable for legal text (paragraphs, headings, lists).
-    """
+    """Simple HTML to Markdown conversion for opinion text."""
     if not html:
         return ""
 
     text = html
-
-    # Remove script/style tags
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", text, flags=re.DOTALL)
-
-    # Convert common HTML to Markdown
     text = re.sub(r"<h1[^>]*>(.*?)</h1>", r"# \1\n", text, flags=re.DOTALL)
     text = re.sub(r"<h2[^>]*>(.*?)</h2>", r"## \1\n", text, flags=re.DOTALL)
     text = re.sub(r"<h3[^>]*>(.*?)</h3>", r"### \1\n", text, flags=re.DOTALL)
-    text = re.sub(r"<h4[^>]*>(.*?)</h4>", r"#### \1\n", text, flags=re.DOTALL)
-
-    # Paragraphs
     text = re.sub(r"<p[^>]*>(.*?)</p>", r"\1\n\n", text, flags=re.DOTALL)
-
-    # Bold / italic
     text = re.sub(r"<(b|strong)[^>]*>(.*?)</\1>", r"**\2**", text, flags=re.DOTALL)
     text = re.sub(r"<(i|em)[^>]*>(.*?)</\1>", r"*\2*", text, flags=re.DOTALL)
-
-    # Line breaks
     text = re.sub(r"<br\s*/?>", "\n", text)
-
-    # Lists
     text = re.sub(r"<li[^>]*>(.*?)</li>", r"- \1\n", text, flags=re.DOTALL)
     text = re.sub(r"</?[uo]l[^>]*>", "\n", text)
-
-    # Remove remaining HTML tags
     text = re.sub(r"<[^>]+>", "", text)
-
-    # Decode HTML entities
-    text = text.replace("&amp;", "&")
-    text = text.replace("&lt;", "<")
-    text = text.replace("&gt;", ">")
-    text = text.replace("&quot;", '"')
-    text = text.replace("&#39;", "'")
-    text = text.replace("&nbsp;", " ")
-
-    # Clean up whitespace
+    text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+    text = text.replace("&quot;", '"').replace("&#39;", "'").replace("&nbsp;", " ")
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
 
 def _parse_date(date_str: str) -> Optional[date]:
-    """Parse a date string in various formats."""
+    """Parse a date string from CourtListener."""
     if not date_str:
         return None
-    for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%m/%d/%Y"):
+    # Handle timezone-aware strings like "2026-03-25T00:00:00-07:00"
+    clean = date_str.split("T")[0] if "T" in date_str else date_str
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y"):
         try:
-            return datetime.strptime(date_str.strip(), fmt).date()
+            return datetime.strptime(clean.strip(), fmt).date()
         except ValueError:
             continue
     return None
 
 
 class CourtListenerFetcher:
-    """Fetch US court opinions from CourtListener."""
+    """Fetch US court opinions from CourtListener search API."""
 
-    def __init__(self, api_token: Optional[str] = None, throttle: float = 1.0):
+    def __init__(self, api_token: str, throttle: float = 1.0):
         """Initialize fetcher.
 
         Args:
-            api_token: Optional CourtListener API token for higher rate limits.
+            api_token: CourtListener API token (free at courtlistener.com).
             throttle: Seconds between API requests.
         """
-        self.client = ThrottledClient(throttle=throttle)
         self.api_token = api_token
-
-    def _api_headers(self) -> dict:
-        """Build API request headers."""
-        headers = {"Accept": "application/json"}
-        if self.api_token:
-            headers["Authorization"] = f"Token {self.api_token}"
-        return headers
+        self.throttle = throttle
+        self.session = requests.Session()
+        self.session.headers.update({
+            "Authorization": f"Token {api_token}",
+        })
 
     def fetch_court(
         self,
         court_id: str,
         limit: int = 0,
     ) -> Iterator[CaseDocument]:
-        """Fetch opinions from a specific court via the REST API.
+        """Fetch opinions from a specific court via the search API.
 
         Args:
             court_id: CourtListener court slug (e.g. "scotus", "ca9").
-            limit: Max number of opinions to fetch (0 = no limit).
+            limit: Max number of opinions to fetch (0 = all).
 
         Yields:
             CaseDocument for each opinion.
@@ -247,57 +215,86 @@ class CourtListenerFetcher:
             court_id, (court_id, court_id)
         )
 
-        url = f"{CL_API}/opinions/?court={court_id}&order_by=-date_created"
+        page = 1
         count = 0
+        page_size = 20  # CourtListener search API default
 
-        while url:
-            logger.info(f"Fetching opinions from {court_id}: {url}")
-            headers = self._api_headers()
-            resp_text = self.client.get_text(url)
-            data = json.loads(resp_text)
+        while True:
+            url = (
+                f"{CL_SEARCH}?q=*&court={court_id}&type=o"
+                f"&order_by=dateFiled+desc&page_size={page_size}&page={page}"
+            )
+            logger.info(f"Fetching {court_id} page {page}: {url}")
 
-            for result in data.get("results", []):
+            try:
+                import time
+                time.sleep(self.throttle)
+                resp = self.session.get(url, timeout=30)
+                resp.raise_for_status()
+                data = resp.json()
+            except Exception as e:
+                logger.error(f"API request failed: {e}")
+                break
+
+            results = data.get("results", [])
+            if not results:
+                break
+
+            for result in results:
                 try:
-                    doc = self._api_result_to_case(result, court_id, court_name)
+                    doc = self._search_result_to_case(result, court_id, court_name)
                     if doc:
                         yield doc
                         count += 1
                         if limit and count >= limit:
+                            logger.info(f"Reached limit of {limit} for {court_id}")
                             return
                 except Exception as e:
-                    logger.error(f"Failed to parse opinion: {e}")
+                    logger.error(f"Failed to parse result: {e}")
 
-            url = data.get("next")
+            # Check if there are more pages
+            total = data.get("count", 0)
+            if page * page_size >= total:
+                break
+            page += 1
 
-    def _api_result_to_case(
+        logger.info(f"Fetched {count} opinions from {court_id}")
+
+    def _search_result_to_case(
         self,
         result: dict,
         court_id: str,
         court_name: str,
     ) -> Optional[CaseDocument]:
-        """Convert an API result dict to a CaseDocument."""
-        # Get the cluster (case) info
-        cluster_url = result.get("cluster", "")
-
-        # Opinion text — prefer html, fall back to plain_text
-        html = result.get("html_with_citations", "") or result.get("html", "")
-        plain = result.get("plain_text", "")
-        body = _html_to_markdown(html) if html else plain
-
-        case_name = result.get("case_name", "") or result.get("case_name_short", "")
+        """Convert a search API result to a CaseDocument."""
+        case_name = result.get("caseName", "") or result.get("case_name", "")
         if not case_name:
             return None
 
-        decision_date = _parse_date(result.get("date_filed", ""))
+        # Citation — can be a list or string
+        citation_raw = result.get("citation", [])
+        if isinstance(citation_raw, list):
+            citation = citation_raw[0] if citation_raw else ""
+        else:
+            citation = str(citation_raw)
 
-        # Build citation
-        citation = ""
-        citations = result.get("citations", [])
-        if citations:
-            citation = citations[0].get("cite", "") if isinstance(citations[0], dict) else str(citations[0])
+        decision_date = _parse_date(result.get("dateFiled", ""))
+        docket = result.get("docketNumber", "")
 
-        # Source URL
-        source = f"{CL_BASE}{result.get('absolute_url', '')}" if result.get("absolute_url") else ""
+        # Body text — search API returns snippet, not full opinion
+        # For full text, we'd need to fetch the opinion detail
+        snippet = result.get("snippet", "")
+        body = _html_to_markdown(snippet) if snippet else ""
+
+        # Try to get full opinion text
+        abs_url = result.get("absolute_url", "")
+        opinion_id = result.get("id", "")
+        if opinion_id:
+            body = self._fetch_full_opinion(opinion_id) or body
+
+        source = f"{CL_BASE}{abs_url}" if abs_url else ""
+
+        judges = result.get("judge", "")
 
         return CaseDocument(
             case_name=case_name,
@@ -305,24 +302,78 @@ class CourtListenerFetcher:
             court_id=court_id,
             court_name=court_name,
             decision_date=decision_date,
-            docket_number=result.get("docket_number", ""),
+            docket_number=docket,
             body_markdown=body,
             source_url=source,
-            judges=result.get("judges", ""),
+            judges=judges,
         )
+
+    def _fetch_full_opinion(self, cluster_id: str) -> Optional[str]:
+        """Fetch the full opinion text for a given cluster ID."""
+        try:
+            import time
+            time.sleep(self.throttle)
+
+            # Try v3 opinions endpoint filtered by cluster
+            url = f"{CL_BASE}/api/rest/v3/opinions/?cluster={cluster_id}"
+            resp = self.session.get(url, timeout=30)
+
+            if resp.status_code != 200:
+                return None
+
+            data = resp.json()
+            results = data.get("results", [])
+            if not results:
+                return None
+
+            opinion = results[0]
+            # Prefer HTML with citations, fall back to plain text
+            html = (
+                opinion.get("html_with_citations", "")
+                or opinion.get("html_columbia", "")
+                or opinion.get("html_lawbox", "")
+                or opinion.get("html", "")
+            )
+            if html:
+                return _html_to_markdown(html)
+
+            plain = opinion.get("plain_text", "")
+            return plain or None
+
+        except Exception as e:
+            logger.debug(f"Could not fetch full opinion {cluster_id}: {e}")
+            return None
+
+    def fetch_all(
+        self,
+        courts: Optional[list[str]] = None,
+        limit_per_court: int = 0,
+    ) -> Iterator[CaseDocument]:
+        """Fetch opinions from multiple courts.
+
+        Args:
+            courts: List of court IDs. Defaults to SCOTUS + all circuits.
+            limit_per_court: Max opinions per court (0 = all).
+
+        Yields:
+            CaseDocument for each opinion.
+        """
+        target_courts = courts or list(COURT_LEVELS.keys())
+        logger.info(f"Fetching from {len(target_courts)} courts")
+
+        for court_id in target_courts:
+            try:
+                yield from self.fetch_court(court_id, limit=limit_per_court)
+            except Exception as e:
+                logger.error(f"Failed to fetch {court_id}: {e}")
 
     def fetch_from_bulk(self, bulk_dir: Path) -> Iterator[CaseDocument]:
         """Parse opinions from CourtListener bulk CSV data.
 
-        Download bulk data from: https://www.courtlistener.com/help/api/bulk-data/
-
-        Expected files in bulk_dir:
-          - opinions.csv (or opinions-*.csv)
-          - clusters.csv (case metadata)
-          - courts.csv (court info)
+        Download from: https://www.courtlistener.com/help/api/bulk-data/
 
         Args:
-            bulk_dir: Path to directory with extracted bulk CSV files.
+            bulk_dir: Path to directory with bulk CSV files.
 
         Yields:
             CaseDocument for each opinion.
@@ -335,111 +386,45 @@ class CourtListenerFetcher:
         courts_file = bulk_dir / "courts.csv"
         if courts_file.exists():
             with open(courts_file, "r", encoding="utf-8") as f:
-                reader = csv.DictReader(f)
-                for row in reader:
-                    courts[row.get("id", "")] = row.get("full_name", row.get("short_name", ""))
+                for row in csv.DictReader(f):
+                    courts[row.get("id", "")] = row.get("full_name", "")
 
-        # Load cluster (case) metadata
+        # Load clusters (case metadata)
         clusters = {}
-        for cluster_file in sorted(bulk_dir.glob("clusters*.csv")):
-            logger.info(f"Loading clusters from {cluster_file}")
-            with open(cluster_file, "r", encoding="utf-8") as f:
-                reader = csv.DictReader(f)
-                for row in reader:
+        for f in sorted(bulk_dir.glob("clusters*.csv")):
+            logger.info(f"Loading clusters from {f}")
+            with open(f, "r", encoding="utf-8") as fh:
+                for row in csv.DictReader(fh):
                     clusters[row.get("id", "")] = row
 
         # Process opinions
-        opinion_files = sorted(bulk_dir.glob("opinions*.csv"))
-        if not opinion_files:
-            # Try JSON format
-            opinion_files = sorted(bulk_dir.glob("opinions*.json"))
-
-        for opinion_file in opinion_files:
+        for opinion_file in sorted(bulk_dir.glob("opinions*.csv")):
             logger.info(f"Processing {opinion_file}")
+            with open(opinion_file, "r", encoding="utf-8") as fh:
+                for row in csv.DictReader(fh):
+                    try:
+                        cluster = clusters.get(row.get("cluster_id", ""), {})
+                        case_name = cluster.get("case_name", "")
+                        if not case_name:
+                            continue
 
-            if opinion_file.suffix == ".csv":
-                yield from self._parse_csv_opinions(opinion_file, clusters, courts)
-            elif opinion_file.suffix == ".json":
-                yield from self._parse_json_opinions(opinion_file, courts)
+                        court_id = cluster.get("court_id", "")
+                        court_name = courts.get(court_id, court_id)
 
-    def _parse_csv_opinions(
-        self,
-        csv_file: Path,
-        clusters: dict,
-        courts: dict,
-    ) -> Iterator[CaseDocument]:
-        """Parse opinions from a CSV file."""
-        with open(csv_file, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                try:
-                    cluster_id = row.get("cluster_id", "")
-                    cluster = clusters.get(cluster_id, {})
+                        html = row.get("html_with_citations", "") or row.get("html", "")
+                        plain = row.get("plain_text", "")
+                        body = _html_to_markdown(html) if html else plain
 
-                    case_name = cluster.get("case_name", "") or cluster.get("case_name_short", "")
-                    if not case_name:
-                        continue
-
-                    court_id = cluster.get("court_id", "")
-                    court_name = courts.get(court_id, court_id)
-                    decision_date = _parse_date(cluster.get("date_filed", ""))
-
-                    # Opinion text
-                    html = row.get("html_with_citations", "") or row.get("html", "")
-                    plain = row.get("plain_text", "")
-                    body = _html_to_markdown(html) if html else plain
-
-                    # Citation
-                    citation = cluster.get("citation", "")
-
-                    source_url = f"{CL_BASE}/opinion/{row.get('id', '')}/unknown/"
-
-                    yield CaseDocument(
-                        case_name=case_name,
-                        citation=citation,
-                        court_id=court_id,
-                        court_name=court_name,
-                        decision_date=decision_date,
-                        docket_number=cluster.get("docket_number", ""),
-                        body_markdown=body,
-                        source_url=source_url,
-                        judges=cluster.get("judges", ""),
-                    )
-                except Exception as e:
-                    logger.error(f"Failed to parse opinion row: {e}")
-
-    def _parse_json_opinions(
-        self,
-        json_file: Path,
-        courts: dict,
-    ) -> Iterator[CaseDocument]:
-        """Parse opinions from a JSON lines file."""
-        with open(json_file, "r", encoding="utf-8") as f:
-            for line in f:
-                try:
-                    data = json.loads(line)
-                    case_name = data.get("case_name", "")
-                    if not case_name:
-                        continue
-
-                    court_id = data.get("court_id", "")
-                    court_name = courts.get(court_id, court_id)
-                    decision_date = _parse_date(data.get("date_filed", ""))
-
-                    html = data.get("html_with_citations", "") or data.get("html", "")
-                    plain = data.get("plain_text", "")
-                    body = _html_to_markdown(html) if html else plain
-
-                    yield CaseDocument(
-                        case_name=case_name,
-                        citation=data.get("citation", ""),
-                        court_id=court_id,
-                        court_name=court_name,
-                        decision_date=decision_date,
-                        docket_number=data.get("docket_number", ""),
-                        body_markdown=body,
-                        source_url=data.get("absolute_url", ""),
-                        judges=data.get("judges", ""),
-                    )
-                except Exception as e:
-                    logger.error(f"Failed to parse opinion: {e}")
+                        yield CaseDocument(
+                            case_name=case_name,
+                            citation=cluster.get("citation", ""),
+                            court_id=court_id,
+                            court_name=court_name,
+                            decision_date=_parse_date(cluster.get("date_filed", "")),
+                            docket_number=cluster.get("docket_number", ""),
+                            body_markdown=body,
+                            source_url=f"{CL_BASE}/opinion/{row.get('id', '')}/",
+                            judges=cluster.get("judges", ""),
+                        )
+                    except Exception as e:
+                        logger.error(f"Failed to parse opinion row: {e}")
