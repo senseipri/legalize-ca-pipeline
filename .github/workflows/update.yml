@@ -1,115 +1,143 @@
-name: Update legislation
+name: Update legislation & precedents
 
 on:
   schedule:
-    # Run daily at 06:00 UTC (1:00 AM EST / 10:00 PM PST)
     - cron: '0 6 * * *'
+    - cron: '0 8 * * 0'
   workflow_dispatch:
     inputs:
-      jurisdiction:
-        description: 'Jurisdiction to update (all, federal, bc, us-federal)'
+      target:
+        description: 'What to update'
         required: false
         default: 'all'
+        type: choice
+        options: [all, legislation, precedents, federal, bc, us-federal, us-precedent, ca-precedent]
 
 jobs:
   update-canada:
     runs-on: ubuntu-latest
-    if: ${{ github.event.inputs.jurisdiction == 'all' || github.event.inputs.jurisdiction == 'federal' || github.event.inputs.jurisdiction == 'bc' || github.event_name == 'schedule' }}
+    if: github.event.schedule == '0 6 * * *' || contains(fromJSON('["all","legislation","federal","bc"]'), github.event.inputs.target)
     steps:
-      - name: Checkout pipeline
-        uses: actions/checkout@v4
-
-      - name: Checkout data repo
-        uses: actions/checkout@v4
-        with:
-          repository: mattheogim/legalize-ca
-          path: legalize-ca
-          token: ${{ secrets.DATA_REPO_TOKEN }}
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: pip install -e .
-
-      - name: Clone Justice Canada XML
-        run: git clone --depth 1 https://github.com/justicecanada/laws-lois-xml
-
-      - name: Update federal legislation
-        run: |
-          python -m legalize_ca.cli federal \
-            --local-xml ./laws-lois-xml \
-            --output-dir ./legalize-ca
-
-      - name: Update BC legislation
-        run: |
-          python -m legalize_ca.cli bc \
-            --output-dir ./legalize-ca
-
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: mattheogim/legalize-ca, path: legalize-ca, token: "${{ secrets.DATA_REPO_TOKEN }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: 'pip' }
+      - run: pip install -e .
+      - run: git clone --depth 1 https://github.com/justicecanada/laws-lois-xml
+      - run: python -m legalize_ca.cli federal --local-xml ./laws-lois-xml --output-dir ./legalize-ca
+      - run: python -m legalize_ca.cli bc --output-dir ./legalize-ca
       - name: Push changes
         working-directory: legalize-ca
         run: |
           git config user.name "legalize-bot"
           git config user.email "legalize-bot@users.noreply.github.com"
-          # Only push if there are changes
           if [ -n "$(git status --porcelain)" ]; then
-            git add -A
-            git commit -m "update: daily legislation sync $(date -u +%Y-%m-%d)"
-            git push
-          else
-            echo "No changes to push"
+            git add -A && git commit -m "update: daily legislation sync $(date -u +%Y-%m-%d)" && git push
           fi
 
-  update-us:
+  update-us-code:
     runs-on: ubuntu-latest
-    if: ${{ github.event.inputs.jurisdiction == 'all' || github.event.inputs.jurisdiction == 'us-federal' || github.event_name == 'schedule' }}
+    if: github.event.schedule == '0 6 * * *' || contains(fromJSON('["all","legislation","us-federal"]'), github.event.inputs.target)
     steps:
-      - name: Checkout pipeline
-        uses: actions/checkout@v4
-
-      - name: Checkout US data repo
-        uses: actions/checkout@v4
-        with:
-          repository: mattheogim/legalize-us
-          path: legalize-us
-          token: ${{ secrets.DATA_REPO_TOKEN }}
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: pip install -e .
-
-      - name: Download US Code XML
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: mattheogim/legalize-us, path: legalize-us, token: "${{ secrets.DATA_REPO_TOKEN }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: 'pip' }
+      - run: pip install -e .
+      - name: Discover latest release
+        id: usc
         run: |
+          LATEST=$(curl -sL "https://uscode.house.gov/download/releasepoints/us/pl/" | grep -oP '\d+/\d+' | sort -t/ -k1,1n -k2,2n | tail -1)
+          [ -z "$LATEST" ] && LATEST="119/73"
+          echo "release=${LATEST}" >> "$GITHUB_OUTPUT"
+          echo "pl=$(echo $LATEST | tr '/' '-')" >> "$GITHUB_OUTPUT"
+      - run: |
           mkdir -p usc-xml
-          # Download all titles as single zip
-          curl -L -o usc-xml/usc-all.zip \
-            "https://uscode.house.gov/download/releasepoints/us/pl/119/73/xml_uscAll@119-73.zip" \
-            --retry 3 --retry-delay 10
+          curl -L -o usc-xml/usc-all.zip "https://uscode.house.gov/download/releasepoints/us/pl/${{ steps.usc.outputs.release }}/xml_uscAll@${{ steps.usc.outputs.pl }}.zip" --retry 3
           cd usc-xml && unzip -o usc-all.zip && rm usc-all.zip
-
-      - name: Update US Code
-        run: |
-          python -m legalize_ca.cli us-federal \
-            --local-xml ./usc-xml \
-            --output-dir ./legalize-us
-
+      - run: python -m legalize_ca.cli us-federal --local-xml ./usc-xml --output-dir ./legalize-us
       - name: Push changes
         working-directory: legalize-us
         run: |
           git config user.name "legalize-bot"
           git config user.email "legalize-bot@users.noreply.github.com"
           if [ -n "$(git status --porcelain)" ]; then
-            git add -A
-            git commit -m "update: daily US Code sync $(date -u +%Y-%m-%d)"
-            git push
-          else
-            echo "No changes to push"
+            git add -A && git commit -m "update: US Code sync pl/${{ steps.usc.outputs.release }} $(date -u +%Y-%m-%d)" && git push
+          fi
+
+  update-us-precedent:
+    runs-on: ubuntu-latest
+    if: github.event.schedule == '0 8 * * 0' || contains(fromJSON('["all","precedents","us-precedent"]'), github.event.inputs.target)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: mattheogim/precedent-us, path: precedent-us, token: "${{ secrets.DATA_REPO_TOKEN }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: 'pip' }
+      - run: pip install -e .
+      - name: Fetch opinions
+        env: { COURTLISTENER_TOKEN: "${{ secrets.COURTLISTENER_TOKEN }}" }
+        run: |
+          python3 << 'PY'
+          import logging, os
+          from pathlib import Path
+          from legalize_ca.fetchers.courtlistener import CourtListenerFetcher
+          logging.basicConfig(level=logging.INFO)
+          out = Path("precedent-us")
+          f = CourtListenerFetcher(api_token=os.environ["COURTLISTENER_TOKEN"], throttle=2.0)
+          courts = ["scotus","ca1","ca2","ca3","ca4","ca5","ca6","ca7","ca8","ca9","ca10","ca11","cadc","cafc"]
+          for cid in courts:
+              lim = 0 if cid == "scotus" else 50
+              for doc in f.fetch_court(cid, limit=lim, full_text=True):
+                  p = out / doc.output_path
+                  if p.exists(): continue
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  p.write_text(doc.to_markdown(), encoding="utf-8")
+          PY
+      - name: Push changes
+        working-directory: precedent-us
+        run: |
+          git config user.name "legalize-bot"
+          git config user.email "legalize-bot@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A && git commit -m "update: weekly US precedent sync $(date -u +%Y-%m-%d)" && git push
+          fi
+
+  update-ca-precedent:
+    runs-on: ubuntu-latest
+    if: github.event.schedule == '0 8 * * 0' || contains(fromJSON('["all","precedents","ca-precedent"]'), github.event.inputs.target)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: mattheogim/precedent-ca, path: precedent-ca, token: "${{ secrets.DATA_REPO_TOKEN }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: 'pip' }
+      - run: pip install -e .
+      - name: Fetch opinions
+        env: { CANLII_API_KEY: "${{ secrets.CANLII_API_KEY }}" }
+        run: |
+          python3 << 'PY'
+          import logging, os
+          from pathlib import Path
+          from legalize_ca.fetchers.canlii_cases import CanLIICaseFetcher
+          logging.basicConfig(level=logging.INFO)
+          api_key = os.environ.get("CANLII_API_KEY", "")
+          if not api_key: exit(0)
+          out = Path("precedent-ca")
+          f = CanLIICaseFetcher(api_key=api_key)
+          for doc in f.fetch_all(limit_per_court=50):
+              p = out / doc.output_path
+              if p.exists(): continue
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(doc.to_markdown(), encoding="utf-8")
+          PY
+      - name: Push changes
+        working-directory: precedent-ca
+        run: |
+          git config user.name "legalize-bot"
+          git config user.email "legalize-bot@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A && git commit -m "update: weekly CA precedent sync $(date -u +%Y-%m-%d)" && git push
           fi
