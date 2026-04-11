@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 CIVIX_BASE = "https://www.bclaws.gov.bc.ca/civix"
 CONTENT_URL = f"{CIVIX_BASE}/content/complete/statreg"
+DOC_CONTENT_URL = CIVIX_BASE + "/content/complete/statreg/{doc_id}/"
 DOC_XML_URL = f"{CIVIX_BASE}/document/id/complete/statreg/{{doc_id}}/xml"
 
 
@@ -77,8 +78,9 @@ def _bc_xml_to_markdown(xml_bytes: bytes) -> str:
 
 def _bc_element_to_md(el: etree._Element, lines: list[str], depth: int) -> None:
     """Recursively convert BC Laws XML elements to Markdown lines."""
-    tag = etree.QName(el).localname if isinstance(el.tag, str) else (el.tag or "")
-    tag = tag.lower()
+    if not isinstance(el.tag, str):
+        return  # skip comments, processing instructions, etc.
+    tag = etree.QName(el).localname.lower()
 
     if tag == "part":
         title = _bc_find_text(el, "title") or _bc_find_text(el, "heading")
@@ -270,34 +272,59 @@ class BCFetcher:
         logger.info(f"Found {len(documents)} BC laws")
         return documents
 
+    def _discover_sub_docs(self, doc_id: str) -> list[str]:
+        """Discover sub-document IDs for a BC law (e.g., 00003 -> [00003_01])."""
+        url = DOC_CONTENT_URL.format(doc_id=doc_id)
+        try:
+            resp = self.client.get(url)
+            entries = _parse_civix_dir(resp.content)
+            sub_ids = [e["doc_id"] for e in entries if not e["is_dir"] and e["doc_id"]]
+            return sorted(sub_ids) if sub_ids else [f"{doc_id}_01"]
+        except Exception as e:
+            logger.debug(f"Could not discover sub-docs for {doc_id}: {e}")
+            return [f"{doc_id}_01"]
+
     def fetch_document(self, doc_id: str, title: str = "") -> Optional[LawDocument]:
-        """Fetch and parse a single BC law by document ID."""
-        url = DOC_XML_URL.format(doc_id=doc_id)
+        """Fetch and parse a single BC law by document ID.
 
-        try:
-            xml_bytes = self.client.get_xml(url)
-        except Exception as e:
-            logger.error(f"Failed to fetch BC doc {doc_id}: {e}")
-            return None
+        CiviX stores actual content in sub-documents (e.g., 00003_01).
+        We discover all sub-docs and concatenate their content.
+        """
+        sub_ids = self._discover_sub_docs(doc_id)
 
-        try:
-            body_md = _bc_xml_to_markdown(xml_bytes)
-        except Exception as e:
-            logger.error(f"Failed to parse BC doc {doc_id}: {e}")
-            return None
+        all_md_parts = []
+        first_xml = None
+        for sub_id in sub_ids:
+            url = DOC_XML_URL.format(doc_id=sub_id)
+            try:
+                xml_bytes = self.client.get_xml(url)
+                if not xml_bytes:
+                    continue
+                if first_xml is None:
+                    first_xml = xml_bytes
+                md_part = _bc_xml_to_markdown(xml_bytes)
+                if md_part.strip():
+                    all_md_parts.append(md_part)
+            except Exception as e:
+                logger.error(f"Failed to fetch/parse BC sub-doc {sub_id}: {e}")
+
+        body_md = "\n\n".join(all_md_parts)
+        xml_bytes = first_xml or b""
 
         law_type = _classify_bc_law(title or doc_id, doc_id)
 
-        # Try to extract metadata from the XML
         curr_date = None
         try:
-            root = etree.fromstring(xml_bytes)
-            title_el = root.find(".//title") or root.find(".//Title")
-            if title_el is not None and title_el.text:
-                title = title_el.text.strip()
-            curr_date_el = root.find(".//currentdate") or root.find(".//CurrentDate")
-            if curr_date_el is not None and curr_date_el.text:
-                curr_date = _parse_date_bc(curr_date_el.text)
+            if xml_bytes:
+                root = etree.fromstring(xml_bytes)
+                title_el = root.find(".//{http://www.gov.bc.ca/2013/legislation/act}title")
+                if title_el is None:
+                    title_el = root.find(".//title") or root.find(".//Title")
+                if title_el is not None and title_el.text:
+                    title = title_el.text.strip()
+                curr_date_el = root.find(".//currentdate") or root.find(".//CurrentDate")
+                if curr_date_el is not None and curr_date_el.text:
+                    curr_date = _parse_date_bc(curr_date_el.text)
         except Exception:
             pass
 
@@ -316,9 +343,8 @@ class BCFetcher:
         return LawDocument(
             metadata=metadata,
             body_markdown=body_md,
-            raw_xml=xml_bytes.decode("utf-8", errors="replace"),
+            raw_xml=xml_bytes.decode("utf-8", errors="replace") if xml_bytes else "",
         )
-
     def fetch_all(self) -> Iterator[LawDocument]:
         """Fetch all BC laws. Yields LawDocument objects."""
         docs = self.discover_all()

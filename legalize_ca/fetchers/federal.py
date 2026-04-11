@@ -437,20 +437,52 @@ class FederalFetcher:
     def fetch_from_local_xml(self, xml_dir: Path) -> Iterator[LawDocument]:
         """Parse laws from a local clone of justicecanada/laws-lois-xml.
 
-        This is faster than fetching from the web — clone the repo first:
-        git clone https://github.com/justicecanada/laws-lois-xml.git
+        Processes both English and French consolidated acts and regulations.
+        Skips: annual statutes, lookup tables, XSLT, DTDs.
+
+        Directory mapping:
+          eng/acts/*.xml        -> federal/eng/
+          eng/regulations/*.xml -> federal/eng/
+          fra/lois/*.xml        -> federal/fra/
+          fra/reglements/*.xml  -> federal/fra/
         """
         if not xml_dir.exists():
             raise FileNotFoundError(f"XML directory not found: {xml_dir}")
 
-        xml_files = sorted(xml_dir.glob("**/*.xml"))
+        # Build file list: (xml_path, lang, law_category)
+        scan_dirs = [
+            (xml_dir / "eng" / "acts", "eng", "acts"),
+            (xml_dir / "eng" / "regulations", "eng", "regulations"),
+            (xml_dir / "fra" / "lois", "fra", "acts"),
+            (xml_dir / "fra" / "reglements", "fra", "regulations"),
+        ]
+
+        xml_files = []
+        for d, lang, category in scan_dirs:
+            if d.exists():
+                for f in sorted(d.glob("*.xml")):
+                    xml_files.append((f, lang, category))
+
         logger.info(f"Found {len(xml_files)} XML files in {xml_dir}")
 
-        for xml_file in xml_files:
+        for xml_file, lang, category in xml_files:
             try:
                 xml_bytes = xml_file.read_bytes()
                 doc = parse_federal_xml(xml_bytes)
-                logger.info(f"Parsed: {doc.metadata.title}")
+
+                stem = xml_file.stem
+                lang_url = lang  # "eng" or "fra"
+                cat_url = "acts" if category == "acts" else "regulations"
+
+                doc.metadata.source_url = f"{BASE_URL}/{lang_url}/{cat_url}/{stem}/"
+                doc.metadata.lang = lang
+
+                if category == "acts":
+                    doc.metadata.law_type = LawType.ACT
+                else:
+                    doc.metadata.law_type = LawType.REGULATION
+
+                logger.info(f"Parsed: [{lang}] {doc.metadata.title}")
                 yield doc
             except Exception as e:
                 logger.error(f"Failed to parse {xml_file}: {e}")

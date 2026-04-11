@@ -1,0 +1,2 @@
+[console_scripts]
+legalize-ca = legalize_ca.cli:main

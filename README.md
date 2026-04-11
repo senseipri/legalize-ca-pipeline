@@ -1,133 +1,100 @@
 # legalize-ca-pipeline
 
-Pipeline to convert Canadian federal and provincial legislation into Git-tracked Markdown files. Every law becomes a Markdown file with YAML frontmatter, and every amendment becomes a Git commit dated to the official promulgation date.
+Canadian legislation as Git-tracked Markdown — the conversion pipeline.
 
-Part of the [Legalize](https://legalize.dev/) ecosystem — legislation as code.
+## What it does
 
-## Supported Jurisdictions
+Converts Canadian federal and provincial legislation from official XML/API sources
+into Markdown files with YAML frontmatter. Each law is one file, each amendment is
+a Git commit timestamped to the official promulgation date.
 
-| Jurisdiction | Primary source | Status |
-|---|---|---|
-| Federal | [Justice Canada XML](https://github.com/justicecanada/laws-lois-xml) | ✅ Implemented |
-| British Columbia | [BC Laws CiviX API](https://www.bclaws.gov.bc.ca/civix/) | ✅ Implemented |
-| Alberta | Alberta King's Printer (official) / CanLII (current bootstrap path) | ⚠️ Experimental |
+## Output structure
 
-## Quick Start
-
-```bash
-# Install
-pip install -e .
-
-# Fetch federal Acts (bootstrap)
-legalize-ca federal --output-dir ./legalize-ca --limit 10
-
-# Fetch BC legislation
-legalize-ca bc --output-dir ./legalize-ca --limit 10
-
-# Fetch Alberta legislation via CanLII (current bootstrap path)
-legalize-ca ab --api-key "$CANLII_API_KEY" --output-dir ./legalize-ca-ab --limit 10
-
-# Fetch everything
-legalize-ca all --output-dir ./legalize-ca
-
-# Faster: use local clone of Justice Canada XML
-git clone https://github.com/justicecanada/laws-lois-xml.git
-legalize-ca federal --local-xml ./laws-lois-xml --output-dir ./legalize-ca
+```
+legalize-ca/
+├── federal/
+│   ├── eng/          # English federal acts + regulations (~5,800 files)
+│   └── fra/          # French federal acts + regulations (~5,800 files)
+├── bc/               # British Columbia acts (~884 files)
+└── README.md
 ```
 
-## Output Format
+## Supported jurisdictions
+
+| Jurisdiction | Source | Status |
+|---|---|---|
+| Federal (EN) | [Justice Canada XML](https://github.com/justicecanada/laws-lois-xml) | ✅ Working |
+| Federal (FR) | Justice Canada XML | ✅ Working |
+| British Columbia | [BC Laws CiviX API](https://www.bclaws.gov.bc.ca/civix/) | ✅ Working |
+| Alberta | CanLII API | ⚠️ Experimental |
+
+## Quick start
+
+```bash
+pip install -e .
+
+# Federal (from local XML clone — fastest)
+git clone https://github.com/justicecanada/laws-lois-xml.git
+legalize-ca federal --local-xml laws-lois-xml --output-dir ../legalize-ca
+
+# BC (from CiviX API)
+legalize-ca bc --output-dir ../legalize-ca
+```
+
+## Output format
 
 Each law is a Markdown file with YAML frontmatter:
 
-```markdown
+```yaml
 ---
-title: Canada Labour Code
-identifier: R.S.C., 1985, c. L-2
+title: Access to Information Act
+identifier: access-to-information-act
 jurisdiction: federal
 law_type: act
 status: in_force
 country: ca
-last_amended: '2024-06-20'
-source: https://laws-lois.justice.gc.ca/eng/acts/R.S.C., 1985, c. L-2/
+lang: eng
+last_amended: '2025-06-02'
+source: https://laws-lois.justice.gc.ca/eng/acts/A-1/
 ---
-
-## PART I - Industrial Relations
 
 ##### 1 Purpose
 
-The purpose of this Part is to promote industrial peace.
-
-**(1)** This Part applies to employees in the federal jurisdiction.
+The purpose of this Act is to extend the present laws...
 ```
+
+## Known issues (2026-04-11)
+
+### Federal (fixed)
+
+| Issue | Cause | Fix |
+|---|---|---|
+| French files mixed in | `glob("**/*.xml")` scanned all languages | Filter to eng/ + fra/ separately with lang tag |
+| source URL 404s | Used citation string as URL path | Use XML filename stem (matches Justice Canada URL) |
+
+### British Columbia
+
+| Issue | Cause | Fix |
+|---|---|---|
+| Empty body content | CiviX returns empty for base doc_id | Fetch sub-documents via `{doc_id}_01` |
+| Parser crash on some XMLs | Comment/PI nodes have non-string `.tag` | Added type guard |
+| Complex acts empty body | Container laws (e.g. Workers Comp) use nested dirs | **Open** — needs recursive discovery |
 
 ## Architecture
 
 ```
-Fetch (jurisdiction-specific)
-  │  Federal: Justice Canada XML / GitHub bulk
-  │  BC: CiviX REST API → XML
-  ▼
-Transform (shared)
-  │  XML → Markdown + YAML frontmatter
-  ▼
-Commit (shared)
-  │  Git commit with historical date
-  │  Commit types: [bootstrap], [reform], [new], [repeal]
-  ▼
-Output: Git repository with legislative history
+fetch (XML/API) → parse (LawDocument) → transform (Markdown) → commit (Git)
 ```
 
-## Source Hierarchy
-
-- Federal: Justice Canada is the authoritative online source for consolidated federal Acts and regulations, and Justice Canada directly publishes the bulk XML repository used here.
-- British Columbia: BC Laws / CiviX is the authoritative machine-readable source operated by the King's Printer. The online consolidation is government-operated, but BC distinguishes its official print versions from the web consolidation.
-- Alberta: Alberta King's Printer is the authoritative source. This project does not yet have a direct Alberta King's Printer fetcher, so the current `ab` command uses CanLII as a bootstrap path until an official-machine-readable Alberta integration is added.
-- Ontario / Quebec: current support is CanLII-based and should be treated as bootstrap-grade until jurisdiction-specific official source integrations are added.
-
-## Project Structure
-
-```
-legalize_ca/
-├── __init__.py
-├── models.py          # LawMetadata, LawDocument, enums
-├── utils.py           # HTTP client, rate limiting, atomic I/O
-├── transform.py       # XML → Markdown rendering
-├── commit.py          # Git operations with historical dates
-├── cli.py             # Click CLI entry point
-└── fetchers/
-    ├── __init__.py
-    ├── federal.py     # Justice Canada XML parser
-    └── bc.py          # BC Laws CiviX API client
-```
-
-## Adding a New Province
-
-1. Create `legalize_ca/fetchers/{province}.py`
-2. Implement a fetcher class with `discover_all()` and `fetch_document()` methods
-3. Return `LawDocument` objects with proper `LawMetadata`
-4. Add a CLI command in `cli.py`
-5. Add tests in `tests/`
-
-## Development
-
-```bash
-pip install -e ".[dev]"
-pytest tests/ -v
-ruff check .
-```
-
-## Data Sources & Licenses
-
-- **Federal**: Open Government Licence — Canada (commercial + non-commercial OK)
-- **BC**: Queen's Printer Licence — BC v1.0 (commercial + non-commercial OK)
-- **Alberta**: authoritative source is Alberta King's Printer; current pipeline integration is CanLII-backed
-
-## Related Projects
-
-- [legalize-dev](https://github.com/legalize-dev) — Multi-country legislation as code
-- [legalize-kr](https://github.com/legalize-kr/legalize-kr) — South Korean laws as Git
-- [legalize-es](https://github.com/legalize-dev/legalize-es) — Spanish legislation (12,000+ norms)
+- `fetchers/federal.py` — Justice Canada XML parser
+- `fetchers/bc.py` — BC Laws CiviX API client
+- `fetchers/canlii.py` — CanLII API (Alberta, Ontario, Quebec)
+- `models.py` — LawDocument, LawMetadata
+- `transform.py` — Markdown rendering with YAML frontmatter
+- `commit.py` — Git operations
 
 ## License
 
-MIT
+Federal content: Open Government Licence — Canada.
+BC content: Queen's Printer Licence — BC v1.0.
+Pipeline code: MIT.

@@ -53,6 +53,7 @@ class LawMetadata:
     # Source info
     source_url: str = ""
     department: str = ""
+    lang: Optional[str] = None  # "eng", "fra", etc.
 
     # Extra fields for flexibility
     extra: dict = field(default_factory=dict)
@@ -79,6 +80,8 @@ class LawMetadata:
             fm["source"] = self.source_url
         if self.department:
             fm["department"] = self.department
+        if self.lang:
+            fm["lang"] = self.lang
         fm.update(self.extra)
         return fm
 
@@ -101,4 +104,6 @@ class LawDocument:
     def output_path(self) -> str:
         """Relative path for the output Markdown file."""
         j = self.metadata.jurisdiction.value
+        if self.metadata.lang:
+            return f"{j}/{self.metadata.lang}/{self.slug}.md"
         return f"{j}/{self.slug}.md"
