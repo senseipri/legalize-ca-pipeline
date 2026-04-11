@@ -39,8 +39,8 @@ All legislation and case law data comes from official government sources. Texts 
 
 | Status | Jurisdiction | Cases | Source | Fetcher |
 |---|---|---|---|---|
-| 🔜 | 🇨🇦 All courts | — | [CanLII API](https://github.com/canlii/API_documentation) | planned |
-| 🔜 | 🇺🇸 All courts | 9M+ | [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | planned |
+| ✅ | 🇺🇸 SCOTUS + Circuits | 150+ | [CourtListener v4 API](https://www.courtlistener.com/api/rest/v4/) | `courtlistener.py` |
+| 🔜 | 🇨🇦 All courts | — | [CanLII API](https://github.com/canlii/API_documentation) | `canlii_cases.py` (ready, awaiting API key) |
 
 ## Data Repositories
 
@@ -48,6 +48,8 @@ All legislation and case law data comes from official government sources. Texts 
 |---|---|
 | [legalize-ca](https://github.com/mattheogim/legalize-ca) | Canadian legislation (federal EN/FR + BC) |
 | [legalize-us](https://github.com/mattheogim/legalize-us) | US Code (54 titles + appendices) |
+| [precedent-us](https://github.com/mattheogim/precedent-us) | US court opinions (SCOTUS + 13 circuit courts) |
+| [precedent-ca](https://github.com/mattheogim/precedent-ca) | Canadian court opinions (awaiting CanLII API key) |
 
 ---
 
@@ -393,15 +395,41 @@ Include: data source URL, license, expected volume, and any known limitations.
 - [x] Canada Federal (EN + FR) — 15,200 laws
 - [x] British Columbia — 884 laws
 - [x] US Code — 58 titles
-- [ ] Canadian case law via CanLII API
-- [ ] US case law via CourtListener bulk data
+- [x] US case law via CourtListener v4 API (SCOTUS + circuits)
+- [ ] Canadian case law via CanLII API (fetcher ready, awaiting key)
 - [ ] US Code of Federal Regulations (CFR)
 - [ ] Ontario, Alberta, Quebec legislation
 - [ ] US state laws
-- [ ] GitHub Actions daily updates
-- [ ] Open-source community for jurisdiction plugins
+- [x] GitHub Actions — daily legislation + weekly precedent sync
+- [x] Open-source community — CONTRIBUTING.md, issue templates, help-wanted issues
 
 ---
+
+## Changelog
+
+### 2026-04-11
+
+**CourtListener v4 migration**
+- New accounts restricted from v3 API; migrated all endpoints to v4
+- Cursor-based pagination (v4) replaces page-based (v3)
+- Full opinion text via `/api/rest/v4/opinions/?cluster={id}`
+- Bootstrapped 20 SCOTUS opinions + 130 circuit court opinions into precedent-us
+
+**Subparagraph fix (BC + Federal)**
+- BC fetcher (`bc.py`): was dropping `<subparagraph>`, `<clause>`, `<subclause>` XML elements — all (i), (ii), (A), (B) sub-items were missing from Markdown output
+- Federal fetcher (`federal.py`): same issue — `Subparagraph`, `Clause`, `Subclause` elements within `Paragraph` were not being converted
+- Both fetchers now handle full nesting depth: section → subsection → paragraph → subparagraph → clause → subclause
+- BC Residential Tenancy Act grew from 130KB to 146KB+ after fix
+
+**GitHub Actions**
+- Added weekly precedent sync jobs (US via CourtListener, CA via CanLII)
+- US Code release point auto-detection (no more hardcoded `119-73`)
+- Workflow dispatch with granular target selection (legislation/precedents/per-jurisdiction)
+
+**USLM XML namespace fix (previous session)**
+- Real USLM v1.0 uses namespace `http://xml.house.gov/schemas/uslm/1.0`, not `http://schemas.gpo.gov/xml/uslm` (v2.0)
+- Added `_detect_ns()` for namespace-agnostic XML parsing
+- Fixed line 361 bug: `USLM_NS` → `ns` variable — was causing empty body for all 58 US Code titles
 
 ## Inspired By
 
