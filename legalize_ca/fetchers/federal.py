@@ -118,6 +118,36 @@ def _section_to_md(section: etree._Element, depth: int = 0) -> str:
                         lines.append(f"  **{p_label_text}** {txt}")
                     else:
                         lines.append(f"  {txt}")
+
+            # Subparagraphs within paragraph
+            for subpara in para.findall("./Subparagraph"):
+                sp_label = subpara.find("Label")
+                sp_label_text = _text(sp_label) if sp_label is not None else ""
+                for text_el in subpara.findall("./Text"):
+                    txt = _extract_text(text_el)
+                    if txt:
+                        prefix = f"    **{sp_label_text}** " if sp_label_text else "    "
+                        lines.append(f"{prefix}{txt}")
+
+                # Clauses within subparagraph
+                for clause in subpara.findall("./Clause"):
+                    c_label = clause.find("Label")
+                    c_label_text = _text(c_label) if c_label is not None else ""
+                    for text_el in clause.findall("./Text"):
+                        txt = _extract_text(text_el)
+                        if txt:
+                            prefix = f"      **{c_label_text}** " if c_label_text else "      "
+                            lines.append(f"{prefix}{txt}")
+
+                    # Subclauses within clause
+                    for subclause in clause.findall("./Subclause"):
+                        sc_label = subclause.find("Label")
+                        sc_label_text = _text(sc_label) if sc_label is not None else ""
+                        for text_el in subclause.findall("./Text"):
+                            txt = _extract_text(text_el)
+                            if txt:
+                                prefix = f"        **{sc_label_text}** " if sc_label_text else "        "
+                                lines.append(f"{prefix}{txt}")
             lines.append("")
 
     # Process DIRECT child definitions only
