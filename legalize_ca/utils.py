@@ -79,6 +79,11 @@ class ThrottledClient:
         """GET and return text."""
         return self.get(url).text
 
+    def get_json(self, url: str, params: dict | None = None) -> dict:
+        """GET and return parsed JSON."""
+        resp = self.get(url, params=params)
+        return resp.json()
+
 
 # ---------------------------------------------------------------------------
 # Atomic file writes

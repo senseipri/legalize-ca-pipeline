@@ -148,6 +148,85 @@ def _section_to_md(section: etree._Element, depth: int = 0) -> str:
                             if txt:
                                 prefix = f"        **{sc_label_text}** " if sc_label_text else "        "
                                 lines.append(f"{prefix}{txt}")
+                # ContinuedSubparagraph within subparagraph
+                for csp in subpara.findall("./ContinuedSubparagraph"):
+                    for text_el in csp.findall("./Text"):
+                        txt = _extract_text(text_el)
+                        if txt:
+                            lines.append(f"    {txt}")
+                            lines.append("")
+            lines.append("")
+
+        # ContinuedParagraph (text continuation after paragraph break)
+        for cp in subsec.findall("./ContinuedParagraph"):
+            for text_el in cp.findall("./Text"):
+                txt = _extract_text(text_el)
+                if txt:
+                    lines.append(f" {txt}")
+                    lines.append("")
+
+        # ContinuedSubparagraph at subsection level
+        for csp_s in subsec.findall("./ContinuedSubparagraph"):
+            for text_el in csp_s.findall("./Text"):
+                txt = _extract_text(text_el)
+                if txt:
+                    lines.append(f"    {txt}")
+                    lines.append("")
+
+        # Item (list items within subsection)
+        for item in subsec.findall("./Item"):
+            i_label = item.find("Label")
+            i_label_text = _text(i_label) if i_label is not None else ""
+            for text_el in item.findall("./Text"):
+                txt = _extract_text(text_el)
+                if txt:
+                    prefix = f" **{i_label_text}** " if i_label_text else " "
+                    lines.append(f"{prefix}{txt}")
+                    lines.append("")
+
+        # Formula (mathematical/financial formulas)
+        for formula in subsec.findall("./Formula"):
+            formula_parts = []
+            for fc in formula:
+                fc_tag = etree.QName(fc).localname if isinstance(fc.tag, str) else ""
+                if fc_tag in ("FormulaTerm", "FormulaText", "FormulaDefinition", "FormulaConnector"):
+                    fc_text = _extract_text(fc)
+                    if fc_text:
+                        formula_parts.append(fc_text)
+            if formula_parts:
+                lines.append("  `" + " ".join(formula_parts) + "`")
+                lines.append("")
+
+    # Section-level Introduction
+    for intro in section.findall("./Introduction"):
+        for text_el in intro.findall("./Text"):
+            txt = _extract_text(text_el)
+            if txt:
+                lines.append(txt)
+                lines.append("")
+
+    # Section-level Item
+    for item in section.findall("./Item"):
+        i_label = item.find("Label")
+        i_label_text = _text(i_label) if i_label is not None else ""
+        for text_el in item.findall("./Text"):
+            txt = _extract_text(text_el)
+            if txt:
+                prefix = f"**{i_label_text}** " if i_label_text else ""
+                lines.append(f"{prefix}{txt}")
+                lines.append("")
+
+    # Section-level Formula
+    for formula in section.findall("./Formula"):
+        formula_parts = []
+        for fc in formula:
+            fc_tag = etree.QName(fc).localname if isinstance(fc.tag, str) else ""
+            if fc_tag in ("FormulaTerm", "FormulaText", "FormulaDefinition", "FormulaConnector"):
+                fc_text = _extract_text(fc)
+                if fc_text:
+                    formula_parts.append(fc_text)
+        if formula_parts:
+            lines.append("`" + " ".join(formula_parts) + "`")
             lines.append("")
 
     # Process DIRECT child definitions only
@@ -175,7 +254,11 @@ def _extract_text(el: etree._Element) -> str:
         child_text = _extract_text(child)
         if tag in ("Emphasis", "DefinedTermEn", "DefinedTermFr"):
             parts.append(f"*{child_text}*")
-        elif tag == "XRefExternal":
+        elif tag == "DefinitionRef":
+            parts.append(f"*{child_text}*")
+        elif tag in ("XRefExternal", "AmendedText"):
+            parts.append(child_text)
+        elif tag in ("FormulaTerm", "FormulaText", "FormulaDefinition", "FormulaConnector"):
             parts.append(child_text)
         else:
             parts.append(child_text)
@@ -242,6 +325,21 @@ def _body_to_md(body: etree._Element) -> str:
                 lines.append("")
             lines.append(_body_to_md(child))
 
+        elif tag == "Oath":
+            oath_text = _extract_text(child)
+            if oath_text:
+                lines.append(f"> *{oath_text}*")
+                lines.append("")
+        elif tag == "List":
+            for item in child.findall(".//Item"):
+                item_label = item.find("Label")
+                item_label_text = _text(item_label) if item_label is not None else ""
+                for text_el in item.findall("./Text"):
+                    txt = _extract_text(text_el)
+                    if txt:
+                        prefix = f"**{item_label_text}** " if item_label_text else "- "
+                        lines.append(f"{prefix}{txt}")
+            lines.append("")
         elif tag == "Schedule":
             sched_label = child.find("Label")
             if sched_label is not None and sched_label.text:
@@ -384,33 +482,41 @@ class FederalFetcher:
     def __init__(self, throttle: float = 0.3):
         self.client = ThrottledClient(throttle=throttle)
 
-    def discover_acts(self) -> list[str]:
-        """Discover all Act IDs from the index page.
-
-        Returns a list of Act alphanumeric IDs (e.g., ['A-1', 'B-3', 'C-46']).
+    def discover_acts(self, xml_dir: Optional[Path] = None) -> list[str]:
+        """Discover all Act IDs.
+        If xml_dir provided (local justicecanada/laws-lois-xml clone),
+        reads from XML filenames (900+ acts). Otherwise web scrape (~15).
         """
-        logger.info("Discovering federal acts...")
+        if xml_dir is not None:
+            acts_dir = xml_dir / "eng" / "acts"
+            if acts_dir.exists():
+                act_ids = sorted(p.stem for p in acts_dir.glob("*.xml"))
+                logger.info(f"Found {len(act_ids)} federal acts from local XML")
+                return act_ids
+        logger.info("Discovering federal acts from web (limited)...")
         html = self.client.get_text(ACTS_INDEX_URL)
-
-        # Parse act links from the index page
-        # Links look like: /eng/acts/a-1/
         act_ids = re.findall(r'/eng/acts/([A-Za-z0-9._-]+)/', html)
-        # Deduplicate while preserving order
         seen = set()
         unique = []
         for aid in act_ids:
             if aid not in seen:
                 seen.add(aid)
                 unique.append(aid)
-
-        logger.info(f"Found {len(unique)} federal acts")
+        logger.info(f"Found {len(unique)} federal acts (web)")
         return unique
 
-    def discover_regulations(self) -> list[str]:
-        """Discover all Regulation IDs from the index page."""
-        logger.info("Discovering federal regulations...")
+    def discover_regulations(self, xml_dir: Optional[Path] = None) -> list[str]:
+        """Discover all Regulation IDs.
+        If xml_dir provided, reads from local XML. Otherwise web scrape.
+        """
+        if xml_dir is not None:
+            regs_dir = xml_dir / "eng" / "regulations"
+            if regs_dir.exists():
+                reg_ids = sorted(p.stem for p in regs_dir.glob("*.xml"))
+                logger.info(f"Found {len(reg_ids)} federal regulations from local XML")
+                return reg_ids
+        logger.info("Discovering federal regulations from web (limited)...")
         html = self.client.get_text(REGS_INDEX_URL)
-
         reg_ids = re.findall(r'/eng/regulations/([A-Za-z0-9._-]+)/', html)
         seen = set()
         unique = []
@@ -418,9 +524,9 @@ class FederalFetcher:
             if rid not in seen:
                 seen.add(rid)
                 unique.append(rid)
-
-        logger.info(f"Found {len(unique)} federal regulations")
+        logger.info(f"Found {len(unique)} federal regulations (web)")
         return unique
+
 
     def fetch_act(self, act_id: str) -> Optional[LawDocument]:
         """Fetch and parse a single federal Act by ID."""
