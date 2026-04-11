@@ -263,14 +263,18 @@ def parse_uslm_xml(xml_bytes: bytes) -> LawDocument:
     title_num = ""
 
     # Try <meta> block
-    meta = root.find(f"{{{USLM_NS}}}meta") or root.find("meta")
+    meta = root.find(f"{{{USLM_NS}}}meta")
+    if meta is None:
+        meta = root.find("meta")
     if meta is not None:
         dc_title = meta.find(f"{{{DC_NS}}}title")
         if dc_title is not None and dc_title.text:
             title_text = dc_title.text.strip()
 
     # Try <preface> for title info
-    preface = root.find(f"{{{USLM_NS}}}preface") or root.find("preface")
+    preface = root.find(f"{{{USLM_NS}}}preface")
+    if preface is None:
+        preface = root.find("preface")
     if preface is not None:
         num_el = preface.find(f".//{{{USLM_NS}}}num")
         if num_el is None:
@@ -318,7 +322,9 @@ def parse_uslm_xml(xml_bytes: bytes) -> LawDocument:
     )
 
     # --- Body ---
-    main = root.find(f"{{{USLM_NS}}}main") or root.find("main")
+    main = root.find(f"{{{USLM_NS}}}main")
+    if main is None:
+        main = root.find("main")
     body_md = ""
     if main is not None:
         body_md = _level_to_md(main, depth=0)

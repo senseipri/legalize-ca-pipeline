@@ -188,28 +188,44 @@ def all(output_dir: str, limit: int) -> None:
 
 
 
-@cli.command("us-federal")
-@click.option("--output-dir", required=True, type=click.Path(), help="Output directory for US law files")
-@click.option("--local-xml", type=click.Path(exists=True), help="Local directory with USLM XML files")
+@main.command("us-federal")
+@click.option(
+    "--output-dir", "-o",
+    type=click.Path(),
+    default="./legalize-us",
+    help="Output directory for the Git repository",
+)
+@click.option("--local-xml", type=click.Path(exists=True), default=None, help="Local directory with USLM XML files")
 @click.option("--titles", type=str, default=None, help="Comma-separated title numbers (e.g. 1,5,18)")
-def us_federal(output_dir: str, local_xml: str | None, titles: str | None):
-    """Fetch US Code (USLM XML) and write to Markdown."""
+@click.option("--limit", type=int, default=0, help="Limit number of titles (0 = all)")
+def us_federal(output_dir: str, local_xml: str | None, titles: str | None, limit: int) -> None:
+    """Fetch and commit US Code (USLM XML)."""
     from .fetchers.us_federal import USFederalFetcher
-    from .writer import write_laws
-    from pathlib import Path
+
+    out = Path(output_dir)
+    init_repo(out)
 
     fetcher = USFederalFetcher()
+    count = 0
 
     title_list = None
     if titles:
         title_list = [int(t.strip()) for t in titles.split(",")]
 
     if local_xml:
-        docs = fetcher.fetch_from_local_xml(Path(local_xml))
+        source = fetcher.fetch_from_local_xml(Path(local_xml))
     else:
-        docs = fetcher.fetch_all(titles=title_list)
+        source = fetcher.fetch_all(titles=title_list)
 
-    write_laws(docs, Path(output_dir))
+    for doc in source:
+        write_law(doc, out)
+        commit_law(doc, out, commit_type=BOOTSTRAP)
+        count += 1
+        if limit and count >= limit:
+            logger.info(f"Reached limit of {limit} titles")
+            break
+
+    logger.info(f"Done! {count} US titles committed to {out}")
 
 if __name__ == "__main__":
     main()
