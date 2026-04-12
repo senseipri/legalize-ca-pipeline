@@ -46,16 +46,20 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12', cache: 'pip' }
       - run: pip install -e .
-      - name: Discover latest release
+      - name: Download US Code XML from GitHub Release
         id: usc
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
         run: |
-          LATEST=$(curl -sL "https://uscode.house.gov/download/releasepoints/us/pl/" | grep -oP '\d+/\d+' | sort -t/ -k1,1n -k2,2n | tail -1)
-          [ -z "$LATEST" ] && LATEST="119/73"
-          echo "release=${LATEST}" >> "$GITHUB_OUTPUT"
-          echo "pl=$(echo $LATEST | tr '/' '-')" >> "$GITHUB_OUTPUT"
-      - run: |
+          TAG=$(gh release list --repo mattheogim/legalize-us --limit 5 --json tagName -q '.[].tagName' | grep '^usc-pl-' | head -1)
+          if [ -z "$TAG" ]; then echo "::error::No cached release. Run: ./scripts/upload_usc_release.sh"; exit 1; fi
+          PL=$(echo "$TAG" | sed 's/usc-pl-//')
+          echo "release=$(echo $PL | tr '-' '/')" >> "$GITHUB_OUTPUT"
+          echo "pl=${PL}" >> "$GITHUB_OUTPUT"
+          echo "Using cached release: ${TAG}"
           mkdir -p usc-xml
-          curl -L -o usc-xml/usc-all.zip "https://uscode.house.gov/download/releasepoints/us/pl/${{ steps.usc.outputs.release }}/xml_uscAll@${{ steps.usc.outputs.pl }}.zip" --retry 3
+          gh release download "$TAG" --repo mattheogim/legalize-us --pattern "xml_uscAll@${PL}.zip" --dir usc-xml
+          mv "usc-xml/xml_uscAll@${PL}.zip" usc-xml/usc-all.zip
           cd usc-xml && unzip -o usc-all.zip && rm usc-all.zip
       - run: python -m legalize_ca.cli us-federal --local-xml ./usc-xml --output-dir ./legalize-us
       - name: Push changes
