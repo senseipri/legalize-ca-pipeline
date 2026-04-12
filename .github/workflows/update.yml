@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.schedule == '0 6 * * *' || contains(fromJSON('["all","legislation","federal","bc"]'), github.event.inputs.target)
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with: { repository: mattheogim/legalize-ca, path: legalize-ca, token: "${{ secrets.DATA_REPO_TOKEN }}" }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12', cache: 'pip' }
@@ -40,8 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.schedule == '0 6 * * *' || contains(fromJSON('["all","legislation","us-federal"]'), github.event.inputs.target)
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with: { repository: mattheogim/legalize-us, path: legalize-us, token: "${{ secrets.DATA_REPO_TOKEN }}" }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12', cache: 'pip' }
@@ -75,8 +75,8 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.schedule == '0 8 * * 0' || contains(fromJSON('["all","precedents","us-precedent"]'), github.event.inputs.target)
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with: { repository: mattheogim/precedent-us, path: precedent-us, token: "${{ secrets.DATA_REPO_TOKEN }}" }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12', cache: 'pip' }
@@ -113,8 +113,8 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.schedule == '0 8 * * 0' || contains(fromJSON('["all","precedents","ca-precedent"]'), github.event.inputs.target)
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with: { repository: mattheogim/precedent-ca, path: precedent-ca, token: "${{ secrets.DATA_REPO_TOKEN }}" }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12', cache: 'pip' }
