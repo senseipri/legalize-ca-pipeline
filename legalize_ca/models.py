@@ -16,6 +16,7 @@ class Jurisdiction(str, Enum):
     ON = "on"
     QC = "qc"
     US_FEDERAL = "us-federal"
+    US_TX = "us-tx"
 
 
 class LawType(str, Enum):
@@ -67,7 +68,7 @@ class LawMetadata:
             "jurisdiction": self.jurisdiction.value,
             "law_type": self.law_type.value,
             "status": self.status.value,
-            "country": "us" if self.jurisdiction == Jurisdiction.US_FEDERAL else "ca",
+            "country": "us" if self.jurisdiction.value.startswith("us") else "ca",
         }
         if self.title_fr:
             fm["title_fr"] = self.title_fr

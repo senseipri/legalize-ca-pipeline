@@ -1,3 +1,4 @@
+LICENSE
 README.md
 pyproject.toml
 legalize_ca/__init__.py
@@ -9,7 +10,12 @@ legalize_ca/utils.py
 legalize_ca/fetchers/__init__.py
 legalize_ca/fetchers/bc.py
 legalize_ca/fetchers/canlii.py
+legalize_ca/fetchers/canlii_cases.py
+legalize_ca/fetchers/congress.py
+legalize_ca/fetchers/courtlistener.py
 legalize_ca/fetchers/federal.py
+legalize_ca/fetchers/federal_register.py
+legalize_ca/fetchers/us_federal.py
 legalize_ca_pipeline.egg-info/PKG-INFO
 legalize_ca_pipeline.egg-info/SOURCES.txt
 legalize_ca_pipeline.egg-info/dependency_links.txt

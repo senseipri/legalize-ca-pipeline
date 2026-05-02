@@ -16,6 +16,7 @@ import click
 
 from .commit import BOOTSTRAP, commit_law, init_repo
 from .fetchers.bc import BCFetcher
+from .fetchers.texas import TexasFetcher
 from .fetchers.federal import FederalFetcher
 from .fetchers.canlii import CanLIIFetcher
 from .transform import write_law
@@ -117,6 +118,38 @@ def bc(output_dir: str, limit: int) -> None:
 
     logger.info(f"Done! {count} BC laws committed to {out}")
 
+@main.command()
+@click.option(
+    "--output-dir", "-o",
+    type=click.Path(),
+    default="./legalize-us",
+    help="Output directory for the Git repository",
+)
+@click.option("--limit", type=int, default=0, help="Limit number of laws (0 = all)")
+def texas(output_dir: str, limit: int) -> None:
+    """Fetch and commit Texas legislation."""
+    from pathlib import Path
+    from .commit import init_repo, commit_law, BOOTSTRAP
+    from .transform import write_law
+
+    out = Path(output_dir)
+    init_repo(out)
+
+    fetcher = TexasFetcher()
+    count = 0
+
+    logger.info("Fetching Texas legislation...")
+
+    for doc in fetcher.fetch_all():
+        write_law(doc, out)
+        commit_law(doc, out, commit_type=BOOTSTRAP)
+
+        count += 1
+        if limit and count >= limit:
+            logger.info(f"Reached limit of {limit}")
+            break
+
+    logger.info(f"Done! {count} Texas laws committed.")
 
 def _canlii_province_command(province_code: str, province_name: str):
     """Factory: creates a Click command for a CanLII province fetcher."""
